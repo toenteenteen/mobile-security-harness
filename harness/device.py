@@ -18,9 +18,16 @@ class DeviceError(RuntimeError):
 
 
 def adb_path() -> str:
+    sdk = os.environ.get("ANDROID_SDK_ROOT") or os.environ.get("ANDROID_HOME")
+    if sdk:
+        name = "adb.exe" if os.name == "nt" else "adb"
+        candidate = Path(sdk).expanduser() / "platform-tools" / name
+        if not candidate.is_file() or not os.access(candidate, os.X_OK):
+            raise DeviceError(f"Android SDK platform-tools adb is missing or not executable: {candidate}")
+        return str(candidate.resolve())
     executable = shutil.which("adb")
     if not executable:
-        raise DeviceError("adb is not on PATH; install Android platform-tools or add them to PATH")
+        raise DeviceError("adb is unavailable; set ANDROID_SDK_ROOT or ANDROID_HOME, or add platform-tools to PATH")
     return executable
 
 

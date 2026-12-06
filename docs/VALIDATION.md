@@ -6,6 +6,8 @@ Validation dates: 2026-12-05 and 2026-12-06, Asia/Bangkok. Commands below ran in
 
 The complete suite after provider recovery and Frida fixture additions, `T:\UserTemp\mobile-security-harness\.venv\Scripts\python.exe -X pycache_prefix=T:\UserTemp\mobile-security-harness\pycache -m unittest discover -s tests -q`, passed **110/110 tests in 6.330 seconds** with the scoped low-memory `JAVA_TOOL_OPTIONS` shown in [README](../README.md). It covers pinned standards import, applicability, evidence/recovery, coverage/reports, Appium contracts, static checks, agent/MCP, dashboard safety, provider report revalidation/recovery, MobSF contracts, and Frida fixture contracts. These checks are not target execution.
 
+After the macOS portability changes, the Windows suite completed **115 passing tests and one skipped test**. The skipped test needs symlink creation that this Windows host did not permit; the macOS workflow includes it, but has not run. The wheel was built and installed on an isolated Windows copy, where both installed CLI build commands produced synthetic APKs outside the checkout. These checks do not establish Mac runtime compatibility.
+
 `python -B -m harness demo --offline`: fixture secure **PASS**, insecure **FAIL**, and disabled capture **INCONCLUSIVE/BLOCKED**. The report gate correctly returned `ready=false`, `exit_code=2`; the demo command itself returned 0 because all expected fixture behaviors were produced. Output is under the user's OS temp directory and is labeled `FIXTURE`.
 
 ## Android lab build and scope
@@ -50,6 +52,21 @@ Direct `pip install --no-deps -e .` from the mounted `F:` workspace stalled duri
 
 `bitbucket-pipelines.yml` was parsed locally with PyYAML and contains `default` offline and `custom` self-hosted Windows device jobs. **No Bitbucket pipeline or device job was executed.** See [CI setup](CI.md) for runner prerequisites and evidence retention policy.
 
+## macOS preparation — execution pending
+
+The [Mac guide](MACOS.md) and manual-only [macOS GitHub Actions workflow](../.github/workflows/macos-smoke.yml)
+were added on 2026-12-06. The workflow offers GitHub-hosted `macos-15` Apple
+Silicon and `macos-15-intel` choices, checks JDK 17 and Android SDK Platform
+36/Build-Tools 36.0.0, installs a wheel, builds and inspects the synthetic
+APKs from that wheel outside the checkout, then runs the offline suite and
+fixture demo. It publishes no APK, keystore, or evidence artifact. Local
+PyYAML parsing confirmed the workflow has only a manual trigger, the two
+permitted runner choices, and eight steps.
+**Neither that workflow nor a local Mac run
+has executed yet**, so the Windows emulator outcomes above are not Mac-host
+validation. The CI check also does not run an Android emulator or a target
+app.
+
 ## Standards and compatibility checks
 
 `sync_catalog('configs/catalog.json', verify_online=True)` rechecked the pinned official MASVS v2.1.0, MASWE v1.0.0, and MASTG v2.0.0 sources at their documented verification levels. Import counts are 8 categories, 24 controls, 78 weaknesses, 200 current MASTG tests, 92 legacy tests, and four profiles. Four cross-release relations are ambiguous and four unmapped; 1,333 upstream fields are retained but not interpreted. This is catalog provenance, not app control assessment. [Catalog details](CATALOG.md).
@@ -64,7 +81,7 @@ After adding UI trace and screenshot IDs to persisted evaluations, secure-only e
 
 ## Independent CLI acceptance check
 
-On 2026-12-05, `python -X pycache_prefix=C:\Users\toenteen\AppData\Local\Temp\harness-pycache -m harness ... --help` returned exit 0 and actual usage text for every advertised command and subcommand: `doctor`, `demo`, `lab-build`, `onboard`, `scope validate`, `artifact inspect/compare`, `catalog sync`, `static inspect`, `plan`, `replay`, `run`, `resume`, `report`, `compare`, `evidence inspect/retention`, `explore`, `mcp serve`, and `dashboard`. This checks CLI registration and argument parsing, not the runtime behavior of device commands.
+On 2026-12-05, `python -X pycache_prefix=<local-temp>\harness-pycache -m harness ... --help` returned exit 0 and actual usage text for every advertised command and subcommand: `doctor`, `demo`, `lab-build`, `onboard`, `scope validate`, `artifact inspect/compare`, `catalog sync`, `static inspect`, `plan`, `replay`, `run`, `resume`, `report`, `compare`, `evidence inspect/retention`, `explore`, `mcp serve`, and `dashboard`. This checks CLI registration and argument parsing, not the runtime behavior of device commands.
 
 The independent read-only command pass succeeded for `doctor --json`, `onboard --artifacts lab/artifacts`, `artifact inspect`, `artifact compare` using the same APK on both sides (generalization remained blocked), `scope validate`, `catalog sync` from the pinned local snapshot, `static inspect` under the explicit policy, `plan`, `evidence inspect`, `evidence retention` preview, `compare`, and offline `explore`. `plan` observed emulator-5582 and three frozen lab units. The compiled-manifest command returned three narrow artifact flag PASS results with no MASVS control verdict. MCP stdio and dashboard contract suites passed separately without serving a new live session. The device-changing `replay`, `run`, `resume`, and `lab-build` were not repeated in this pass.
 

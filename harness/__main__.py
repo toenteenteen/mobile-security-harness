@@ -25,6 +25,11 @@ def _parser() -> argparse.ArgumentParser:
 
     build = commands.add_parser("lab-build", help="Build and sign the source-controlled synthetic Android lab APK")
     build.add_argument("--sdk-root")
+    build.add_argument("--output-dir", type=Path, help="Writable directory for the APK and test keystore")
+
+    platform_build = commands.add_parser("platform-build", help="Build and sign the synthetic provider and helper APKs")
+    platform_build.add_argument("--sdk-root")
+    platform_build.add_argument("--output-dir", type=Path, help="Writable directory for the APKs and test keystores")
 
     onboard = commands.add_parser("onboard", help="Discover devices and local APKs; propose configuration for review")
     onboard.add_argument("--artifacts", type=Path, default=Path("."))
@@ -237,9 +242,16 @@ def main(argv: list[str] | None = None) -> int:
                         print(f"  fix: {info['remediation']}")
                 print("devices:", ", ".join(f"{d['serial']} ({d['state']})" for d in result["devices"]) or "none")
             return 0
-        if args.command == "lab-build":
+        if args.command in {"lab-build", "platform-build"}:
             import subprocess
-            command = [sys.executable, str(Path(__file__).resolve().parent.parent / "lab" / "build.py")]
+            lab_root = Path(__file__).resolve().parent.parent / "lab"
+            script = (lab_root / "build.py" if args.command == "lab-build"
+                      else lab_root / "platform" / "build.py")
+            if not script.is_file():
+                raise ValueError("Bundled Android lab build source is missing from this installation")
+            default_output = (Path.cwd() / "lab" / "artifacts" if args.command == "lab-build"
+                              else Path.cwd() / "lab" / "platform" / "artifacts")
+            command = [sys.executable, str(script), "--output-dir", str((args.output_dir or default_output).resolve())]
             if args.sdk_root:
                 command += ["--sdk-root", args.sdk_root]
             return subprocess.call(command)

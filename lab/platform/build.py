@@ -1,4 +1,8 @@
-"""Build two separately signed synthetic Android IPC lab APKs, using local SDK tools."""
+"""Build two separately signed synthetic Android IPC lab APKs with local SDK tools.
+
+APKs and test keystores go to ``lab/platform/artifacts`` by default, or to
+``--output-dir``. They must not be committed.
+"""
 
 from __future__ import annotations
 
@@ -50,7 +54,7 @@ def tool(root: Path, name: str) -> str:
     return str(path)
 
 
-def build_app(sdk: Path, app: str) -> Path:
+def build_app(sdk: Path, app: str, output_dir: Path | None = None) -> Path:
     output_name, key_name, key_alias = APPS[app]
     source = ROOT / app
     android_jar = sdk / "platforms" / f"android-{PLATFORM_API}" / "android.jar"
@@ -60,7 +64,8 @@ def build_app(sdk: Path, app: str) -> Path:
     keytool = shutil.which("keytool")
     if not javac or not keytool:
         raise RuntimeError("Java JDK tools javac and keytool must be on PATH")
-    ARTIFACTS.mkdir(exist_ok=True)
+    artifacts = (output_dir or ARTIFACTS).expanduser().resolve()
+    artifacts.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix=f"harness-{app}-") as temporary:
         temp = Path(temporary)
         compiled, generated, classes, dex = (
@@ -97,7 +102,7 @@ def build_app(sdk: Path, app: str) -> Path:
         aligned = temp / "aligned.apk"
         run([tool(sdk, "zipalign"), "-f", "4", str(unsigned), str(aligned)])
 
-        key_file = ARTIFACTS / key_name
+        key_file = artifacts / key_name
         temp_key = temp / key_name
         if key_file.exists():
             shutil.copyfile(key_file, temp_key)
@@ -113,7 +118,7 @@ def build_app(sdk: Path, app: str) -> Path:
              "--ks-key-alias", key_alias, "--ks-pass", "pass:changeit",
              "--key-pass", "pass:changeit", "--out", str(signed), str(aligned)])
         run([tool(sdk, "apksigner"), "verify", "--verbose", str(signed)])
-        output = ARTIFACTS / output_name
+        output = artifacts / output_name
         shutil.copyfile(signed, output)
     return output
 
@@ -122,12 +127,13 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--sdk-root", help="Android SDK root (or ANDROID_SDK_ROOT)")
     parser.add_argument("--app", choices=("provider", "helper", "both"), default="both")
+    parser.add_argument("--output-dir", type=Path, help="Writable directory for the synthetic APKs and test keystores")
     args = parser.parse_args()
     try:
         sdk = sdk_root(args.sdk_root)
         selected = APPS if args.app == "both" else {args.app: APPS[args.app]}
         for app in selected:
-            print(build_app(sdk, app))
+            print(build_app(sdk, app, args.output_dir))
     except (RuntimeError, OSError, subprocess.TimeoutExpired) as exc:
         print(f"Build error: {exc}", file=sys.stderr)
         return 1

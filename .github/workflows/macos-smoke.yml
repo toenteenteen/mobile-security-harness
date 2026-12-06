@@ -1,0 +1,72 @@
+name: macOS smoke and synthetic APK build
+
+# Run manually after choosing Apple Silicon or Intel. No hosted minutes are
+# consumed merely because code is pushed to a private repository.
+on:
+  workflow_dispatch:
+    inputs:
+      macos_runner:
+        description: macOS architecture to validate
+        required: true
+        default: macos-15
+        type: choice
+        options:
+          - macos-15
+          - macos-15-intel
+
+permissions:
+  contents: read
+
+jobs:
+  source-and-lab-build:
+    runs-on: ${{ inputs.macos_runner }}
+    timeout-minutes: 30
+    steps:
+      - name: Check out source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.13'
+      - name: Set up JDK
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Check pinned Android SDK components
+        shell: bash
+        run: |
+          set -euo pipefail
+          : "${ANDROID_SDK_ROOT:?GitHub macOS runner needs an Android SDK}"
+          test -f "$ANDROID_SDK_ROOT/platforms/android-36/android.jar"
+          test -x "$ANDROID_SDK_ROOT/build-tools/36.0.0/aapt2"
+          test -x "$ANDROID_SDK_ROOT/build-tools/36.0.0/apksigner"
+          test -x "$ANDROID_SDK_ROOT/platform-tools/adb"
+          python --version
+          javac -version
+      - name: Build and install wheel, then check entry point
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/harness-wheel"
+          python -m pip wheel --disable-pip-version-check --no-deps --wheel-dir "$RUNNER_TEMP/harness-wheel" .
+          python -m pip install --disable-pip-version-check --no-deps "$RUNNER_TEMP"/harness-wheel/mobile_security_harness-*.whl
+          mobile-harness --help
+      - name: Build synthetic APKs from installed wheel outside checkout
+        shell: bash
+        run: |
+          set -euo pipefail
+          build_root="$RUNNER_TEMP/harness-built-apks"
+          mkdir -p "$build_root"
+          cd "$build_root"
+          mobile-harness lab-build --sdk-root "$ANDROID_SDK_ROOT" --output-dir "$build_root/log"
+          mobile-harness platform-build --sdk-root "$ANDROID_SDK_ROOT" --output-dir "$build_root/platform"
+          mobile-harness artifact inspect --path "$build_root/log/harness-lab.apk"
+          mobile-harness artifact inspect --path "$build_root/platform/provider-lab.apk"
+          mobile-harness artifact inspect --path "$build_root/platform/helper-probe.apk"
+      - name: Run deterministic offline tests
+        run: python -B -m unittest discover -s tests -q
+      - name: Run fixture demonstration
+        run: python -B -m harness demo --offline

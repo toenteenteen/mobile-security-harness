@@ -140,23 +140,32 @@ def _is_link(path: Path) -> bool:
 
 
 def _read_confined(path: str | Path, root: str | Path, limit: int, suffix: str) -> bytes:
-    root_path = Path(root)
+    root_path = Path(root).expanduser()
     if _is_link(root_path):
         raise MobSFError("allowed root must not be a symlink or junction")
     try:
+        lexical_root = root_path.absolute()
         base = root_path.resolve(strict=True)
         requested = Path(path)
+        if ".." in requested.parts:
+            raise MobSFError("path traversal is not allowed")
         if not requested.is_absolute():
             # Accept both a path written from the current working directory
             # and one written relative to the declared allowed root.
             from_cwd = Path.cwd() / requested
-            requested = (from_cwd if from_cwd.exists()
-                         and from_cwd.resolve(strict=False).is_relative_to(base)
-                         else base / requested)
-        if ".." in requested.parts:
-            raise MobSFError("path traversal is not allowed")
-        resolved = requested.resolve(strict=True)
-        relative = requested.relative_to(base)
+            requested = (from_cwd if from_cwd.is_relative_to(lexical_root)
+                         or from_cwd.is_relative_to(base) else lexical_root / requested)
+        # macOS may spell one ancestor as /var while its canonical path is
+        # /private/var. Compute the lexical relative path before checking the
+        # canonical file, so an allowed alias does not look outside its root.
+        if requested.is_relative_to(lexical_root):
+            relative = requested.relative_to(lexical_root)
+        elif requested.is_relative_to(base):
+            relative = requested.relative_to(base)
+        else:
+            raise MobSFError("file escapes the allowed root")
+        candidate = base / relative
+        resolved = candidate.resolve(strict=True)
         if not resolved.is_relative_to(base):
             raise MobSFError("file escapes the allowed root")
         current = base

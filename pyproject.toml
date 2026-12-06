@@ -13,4 +13,19 @@ dependencies = []
 mobile-harness = "harness.__main__:main"
 
 [tool.setuptools.packages.find]
-include = ["harness*"]
+include = ["harness*", "lab", "lab.platform"]
+
+[tool.setuptools.package-data]
+lab = [
+  "android/AndroidManifest.xml",
+  "android/res/values/*.xml",
+  "android/src/com/example/harnesslab/*.java",
+]
+"lab.platform" = [
+  "provider/AndroidManifest.xml",
+  "provider/res/values/*.xml",
+  "provider/src/com/example/harnessplatform/*.java",
+  "helper/AndroidManifest.xml",
+  "helper/res/values/*.xml",
+  "helper/src/com/example/harnessprobe/*.java",
+]

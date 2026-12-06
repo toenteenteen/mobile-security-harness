@@ -1,7 +1,8 @@
 """Build the synthetic Android lab APK with the installed Android SDK.
 
 No Gradle download or global installation is needed. The debug signing key and
-final APK remain in ``lab/artifacts`` and must not be committed.
+final APK are written to ``lab/artifacts`` by default, or to ``--output-dir``.
+They must not be committed.
 """
 
 from __future__ import annotations
@@ -57,7 +58,7 @@ def sdk_tool(root: Path, name: str) -> str:
     return str(tool)
 
 
-def build(root: Path) -> Path:
+def build(root: Path, output_dir: Path | None = None) -> Path:
     android_jar = root / "platforms" / f"android-{PLATFORM_API}" / "android.jar"
     if not android_jar.is_file():
         raise RuntimeError(f"Missing {android_jar}; install Android platform {PLATFORM_API}")
@@ -66,7 +67,8 @@ def build(root: Path) -> Path:
     if not javac or not keytool:
         raise RuntimeError("Java JDK tools javac and keytool must be on PATH")
 
-    BUILD.mkdir(exist_ok=True)
+    artifacts = (output_dir or BUILD).expanduser().resolve()
+    artifacts.mkdir(parents=True, exist_ok=True)
     # Java writes to some mounted workspaces can stall. Keep intermediates in
     # a dedicated OS temp directory and only copy the finished APK/key here.
     with tempfile.TemporaryDirectory(prefix="harnesslab-build-") as temporary:
@@ -111,7 +113,7 @@ def build(root: Path) -> Path:
 
         aligned = temp / "aligned.apk"
         run([sdk_tool(root, "zipalign"), "-f", "4", str(unsigned), str(aligned)])
-        keystore = BUILD / "debug.keystore"
+        keystore = artifacts / "debug.keystore"
         temp_key = temp / "debug.keystore"
         if keystore.exists():
             shutil.copyfile(keystore, temp_key)
@@ -126,7 +128,7 @@ def build(root: Path) -> Path:
         run([sdk_tool(root, "apksigner"), "sign", "--ks", str(temp_key),
              "--ks-key-alias", "harnesslab", "--ks-pass", "pass:changeit",
              "--key-pass", "pass:changeit", "--out", str(signed), str(aligned)])
-        output = BUILD / "harness-lab.apk"
+        output = artifacts / "harness-lab.apk"
         shutil.copyfile(signed, output)
     run([sdk_tool(root, "apksigner"), "verify", "--verbose", str(output)])
     return output
@@ -135,9 +137,10 @@ def build(root: Path) -> Path:
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--sdk-root", help="Android SDK root (defaults to ANDROID_SDK_ROOT)")
+    parser.add_argument("--output-dir", type=Path, help="Writable directory for the synthetic APK and test keystore")
     args = parser.parse_args()
     try:
-        output = build(sdk_root(args.sdk_root))
+        output = build(sdk_root(args.sdk_root), args.output_dir)
     except (RuntimeError, subprocess.TimeoutExpired, OSError) as exc:
         print(f"Build error: {exc}", file=sys.stderr)
         return 1

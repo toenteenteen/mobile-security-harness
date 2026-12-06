@@ -9,7 +9,7 @@ import subprocess
 import sys
 
 from .artifact import sdk_root, sdk_tool
-from .device import discover_devices
+from .device import DeviceError, adb_path, discover_devices
 
 
 def _version(name: str, arguments: tuple[str, ...] = ("--version",)) -> dict:
@@ -26,10 +26,14 @@ def _version(name: str, arguments: tuple[str, ...] = ("--version",)) -> dict:
 
 
 def diagnose() -> dict:
+    try:
+        adb_info = _version(adb_path(), ("version",))
+    except DeviceError as exc:
+        adb_info = {"available": False, "version": None, "remediation": str(exc)}
     tools = {
         "python": {"available": True, "version": sys.version.split()[0], "path": sys.executable},
         "java": _version("java", ("-version",)),
-        "adb": _version("adb", ("version",)),
+        "adb": adb_info,
         "node": _version("node", ("--version",)),
         "npm": _version("npm", ("--version",)),
         "appium": _version("appium", ("--version",)),
@@ -48,24 +52,26 @@ def diagnose() -> dict:
     except Exception as exc:
         devices = []
         tools["adb"]["device_error"] = str(exc)
+    adb_ui_available = bool(tools["adb"]["available"] and any(d["state"] == "device" for d in devices))
     return {
         "schema_version": 1,
         "tools": tools,
         "devices": devices,
         "capabilities": {
-            "adb_ui": bool(tools["adb"]["available"] and any(d["state"] == "device" for d in devices)),
+            "adb_ui": adb_ui_available,
             "appium_uiautomator2": False,
             "frida_observation": False,
             "standalone_model": False,
             "ios": False,
         },
         "maturity": {
-            "adb_ui": "EMULATOR_VALIDATED",
+            "adb_ui": "DEVICE_AVAILABLE_NOT_VALIDATED" if adb_ui_available else "UNAVAILABLE",
             "appium_uiautomator2": "CONTRACT_VALIDATED_ONLY",
-            "frida_observation": "UNSUPPORTED",
+            "frida_observation": "CONTRACT_VALIDATED_ONLY",
             "standalone_model": "CONTRACT_VALIDATED_ONLY",
             "ios": "UNSUPPORTED",
         },
-        "notes": ["Appium and Frida availability alone do not establish a tested adapter or target compatibility",
+        "notes": ["Tool and device availability on this host does not establish a successful security test",
+                  "Appium and Frida availability alone do not establish target compatibility",
                   "No secrets or full environment dump are included"],
     }

@@ -1,7 +1,9 @@
 # Tool compatibility and observed validation
 
-Validation date: 2026-12-05 (Asia/Bangkok). Versions below are observations on
-this host, not a claim that every target app or device is compatible.
+Validation dates: 2026-12-05 and 2026-12-06 (Asia/Bangkok). Tool versions
+below are observations on the Windows development host; the macOS row is a
+prepared check. They do not establish compatibility with every target app,
+device, or Mac.
 
 | Component | Observed version | Status |
 | --- | --- | --- |
@@ -16,7 +18,26 @@ this host, not a claim that every target app or device is compatible.
 | UiAutomator2 server APK | 11.6.3 | Installed by driver on isolated lab emulator |
 | MobSF Android REST/report contract | v4.6.9 source reviewed | Local report import and fake private-server contract passed; no real service scanned |
 | Frida CLI | 17.9.11 | App enumeration worked; two bounded lab attaches failed with remote connection closed; runtime hook not validated |
+| macOS 15 Apple Silicon / Intel | GitHub-hosted runner workflow prepared | No Mac workflow or local Mac run observed yet |
 | iOS adapter | None | Unsupported |
+
+## macOS portability check
+
+The manual-only [GitHub Actions workflow](../.github/workflows/macos-smoke.yml)
+selects `macos-15` (Apple Silicon) or `macos-15-intel`. Its official actions
+are pinned to full commit SHAs from the reviewed releases:
+[checkout v7.0.1](https://github.com/actions/checkout/releases/tag/v7.0.1),
+[setup-python v7.1.0](https://github.com/actions/setup-python/releases/tag/v7.1.0),
+and [setup-java v6.3.0](https://github.com/actions/setup-java/releases/tag/v6.3.0).
+The [Apple Silicon](https://github.com/actions/runner-images/blob/main/images/macos/macos-15-arm64-Readme.md)
+and [Intel](https://github.com/actions/runner-images/blob/main/images/macos/macos-15-Readme.md)
+runner image manifests currently list Android SDK Platform 36 and Build-Tools
+36.0.0. The workflow asserts those components are present, installs a wheel,
+builds and inspects the signed synthetic APKs from that wheel outside the
+checkout, then runs offline tests and the fixture demo. It does not run an
+Android emulator or upload build products. See the [Mac setup guide](MACOS.md)
+for local commands. This matrix entry remains unvalidated until a macOS
+workflow run completes.
 
 The host's default Node.js 20.13.1 is below [Appium 4's requirement](https://appium.io/docs/en/4.0/quickstart/requirements/): `^22.22.2 || ^24.15.0 || >=26.0.0`, with npm 10 or newer. The local Node ZIP came from the [official Node 24.15.0 release](https://nodejs.org/en/blog/release/v24.15.0). Its Windows x64 ZIP SHA-256 is `cc5149eabd53779ce1e7bdc5401643622d0c7e6800ade18928a767e940bb0e62`. The [UiAutomator2 10.4.2 release](https://github.com/appium/appium-uiautomator2-driver/releases/tag/v10.4.2) was pinned with Appium 4.0.2.
 

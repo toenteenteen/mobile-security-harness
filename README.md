@@ -4,6 +4,23 @@ This is a scoped Android security test harness under development. It builds synt
 
 The earlier MVP source and ZIP referenced in the supplied specification were unavailable in this workspace. This repository was created from that specification; there is no original baseline to compare or migrate.
 
+## Quick start on macOS
+
+Use the [macOS setup and run guide](docs/MACOS.md) from a source checkout. It
+covers Python 3.11+, JDK 17, Android SDK Platform 36/Build-Tools 36.0.0,
+offline tests, synthetic APK builds, and a selected Android emulator. A
+manual-only [GitHub Actions macOS check](.github/workflows/macos-smoke.yml)
+can verify Apple Silicon or Intel build/test portability after the repository
+is published. **No Mac-hosted execution has been observed yet.**
+
+After completing the guide's setup, build both synthetic labs with the
+installed CLI:
+
+```bash
+mobile-harness lab-build --sdk-root "$ANDROID_SDK_ROOT" --output-dir lab/artifacts
+mobile-harness platform-build --sdk-root "$ANDROID_SDK_ROOT" --output-dir lab/platform/artifacts
+```
+
 ## Quick start on Windows
 
 Run from this repository root. The lab build needs JDK 17 and Android SDK platform/build-tools 36.0.0. The core Python package has no third-party runtime dependencies; the build-only `setuptools==80.9.0` pin is in `requirements-build.lock` and `pyproject.toml`.
@@ -27,7 +44,7 @@ $env:JAVA_TOOL_OPTIONS = '-Xms16m -Xmx64m -XX:MaxMetaspaceSize=64m -XX:Compresse
 The separate provider lab builds two differently signed APKs. Its helper makes the provider query from its own ordinary app UID. Build and run it only on the selected lab emulator:
 
 ```powershell
-& $python -B lab/platform/build.py --sdk-root $env:ANDROID_SDK_ROOT
+& $python -B -m harness platform-build --sdk-root $env:ANDROID_SDK_ROOT
 & $python -B -m harness platform-lab --config configs/platform-lab.example.json --install
 ```
 
@@ -85,6 +102,7 @@ Exit codes: `0` means the command succeeded (and a report gate, if applicable, p
 ## Read next
 
 - [Architecture](docs/ARCHITECTURE.md), [security model](docs/SECURITY_MODEL.md), and [coverage rules](docs/COVERAGE.md)
+- [macOS setup and manual CI check](docs/MACOS.md)
 - [Target UAT onboarding inputs](docs/UAT_ONBOARDING.md)
 - [Validation evidence](docs/VALIDATION.md), [known limitations](docs/KNOWN_LIMITATIONS.md), and [tool compatibility](docs/TOOL_COMPATIBILITY.md)
 - [Local lab operations and retained artifacts](docs/LAB_OPERATIONS.md)

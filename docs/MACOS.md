@@ -1,0 +1,139 @@
+# Run the harness on macOS
+
+This is an Android lab harness packaged as a Python CLI for macOS. It is not
+an iOS tester. The repository has **not yet run on a Mac**; the commands below
+are the Mac setup path, and the manual GitHub Actions workflow is the first
+Mac-host acceptance check. Existing PASS/FAIL evidence came from a Windows
+host controlling an Android emulator.
+
+## Prerequisites
+
+Install Python 3.11 or newer, JDK 17, and Android Studio with Android SDK
+Command-line Tools. In Android Studio's SDK Manager, install Android SDK
+Platform 36, Build-Tools 36.0.0, and Platform-Tools. The repository build
+scripts use the SDK's `aapt2`, `d8`, `zipalign`, and `apksigner`; no Gradle
+project or production signing key is required. Choose the macOS installer for
+your Mac's Apple Silicon or Intel architecture from the
+[Android Studio downloads](https://developer.android.com/studio). Android's
+[`sdkmanager` documentation](https://developer.android.com/tools/sdkmanager)
+shows the package identifiers used below. Install Python from
+[python.org](https://www.python.org/downloads/macos/) and JDK 17 from
+[Eclipse Temurin](https://adoptium.net/temurin/releases/?version=17) if these
+versions are not already present.
+
+Run these commands in Terminal from a clone of this repository. Set
+`ANDROID_SDK_ROOT` to the SDK path shown in Android Studio if yours differs
+from the usual macOS location:
+
+```bash
+cd mobile-security-harness
+python3 --version                   # requires 3.11+
+export JAVA_HOME="$(/usr/libexec/java_home -v 17)"
+export ANDROID_SDK_ROOT="${ANDROID_SDK_ROOT:-$HOME/Library/Android/sdk}"
+export ANDROID_HOME="$ANDROID_SDK_ROOT"
+export PATH="$JAVA_HOME/bin:$ANDROID_SDK_ROOT/platform-tools:$ANDROID_SDK_ROOT/cmdline-tools/latest/bin:$PATH"
+javac -version
+sdkmanager --sdk_root="$ANDROID_SDK_ROOT" "platform-tools" "platforms;android-36" "build-tools;36.0.0"
+python3 -m venv .venv
+source .venv/bin/activate
+python -m pip wheel --no-deps --wheel-dir dist .
+python -m pip install --no-deps dist/mobile_security_harness-*.whl
+mobile-harness --help
+python -B -m unittest discover -s tests -q
+python -B -m harness demo --offline
+mobile-harness lab-build --sdk-root "$ANDROID_SDK_ROOT" --output-dir lab/artifacts
+mobile-harness platform-build --sdk-root "$ANDROID_SDK_ROOT" --output-dir lab/platform/artifacts
+```
+
+If `sdkmanager` is missing, install **Android SDK Command-line Tools (latest)**
+in Android Studio's SDK Manager and repeat the command. Accept Android SDK
+licenses through the SDK Manager before building. The wheel build obtains
+the pinned build requirement `setuptools==80.9.0` from `pyproject.toml`;
+network access to your Python package index may be needed for that step. The
+Python runtime itself has no third-party package dependencies. The generated
+APK files and synthetic test keystores are ignored by Git. Do not use the
+lab keys for a real app.
+
+The wheel bundles the two synthetic lab apps' source and the `lab-build` /
+`platform-build` commands accept an output directory, so those two build
+commands also work from outside the Git checkout. The example above writes
+the APKs into the checkout's ignored `lab/artifacts` directories because the
+sample assessment configurations point there. The offline tests and example
+configurations still run from the checkout.
+
+The offline demo uses fixture evidence. Its command returns success when the
+expected demonstration completes, while its **separate release gate remains
+non-ready** because the demo includes an insecure case and a blocked case.
+
+## Run on your own Android emulator
+
+Create and unlock a dedicated Android Virtual Device in Android Studio. An
+Android 14 / API 34 image is closest to the emulator used for the recorded
+lab validation. Use
+`adb devices -l` to identify its **actual** serial and set that one serial
+explicitly. Keep evidence outside the Git checkout:
+
+```bash
+adb devices -l
+export HARNESS_DEVICE_SERIAL='emulator-5554' # replace with the listed serial
+export HARNESS_EVIDENCE_ROOT="$HOME/Library/Application Support/mobile-security-harness/evidence"
+python -B -m harness scope validate --config configs/lab.example.json
+python -B -m harness run --config configs/lab.example.json --suite client_side --install
+python -B -m harness platform-lab --config configs/platform-lab.example.json --install
+```
+
+Each full lab suite deliberately contains a secure negative control, an
+insecure synthetic case, and a blocked case. **Exit code 2 is expected** from
+the report gate; inspect the printed run ID and JSON/HTML/JUnit report paths
+instead of treating that exit code alone as an installation failure.
+`--install` installs only the chosen lab APKs on the chosen emulator. If an
+existing installation has a conflicting signer, the command reports the
+error; use a dedicated AVD or review the package state rather than removing
+another app automatically.
+
+To rebuild a report or continue only unfinished cases after a cancelled run:
+
+```bash
+python -B -m harness report --config configs/lab.example.json --run RUN_ID
+python -B -m harness resume --config configs/lab.example.json --run RUN_ID
+python -B -m harness platform-resume --config configs/platform-lab.example.json --run RUN_ID
+```
+
+Use the matching run ID and configuration for each lane. Resume checks the
+frozen scope, APK bytes, workflow, and selected device identity. A forced
+termination can leave a device lease that needs manual review before retry.
+
+## Mac CI check
+
+The [macOS smoke workflow](../.github/workflows/macos-smoke.yml) is **manual
+only** (`workflow_dispatch`) to avoid consuming hosted macOS minutes when
+the repository is pushed. The workflow file must be on the repository's
+default branch for GitHub to show its manual trigger. From GitHub's **Actions**
+page, choose **macOS
+smoke and synthetic APK build**, select `macos-15` for Apple Silicon or
+`macos-15-intel` for Intel, then run it. It installs the Python package,
+checks the CLI, builds and inspects the three synthetic signed APKs **from
+the installed wheel outside the checkout**, runs
+offline unit tests, and runs the fixture demo. It does not start an emulator,
+upload APKs/keys/evidence, scan a real app, or produce a target security
+verdict. A successful run verifies the selected hosted Mac architecture,
+not every local Mac/Android device configuration.
+
+GitHub documents the [runner labels](https://docs.github.com/en/actions/how-tos/write-workflows/choose-where-workflows-run/choose-the-runner-for-a-job)
+and [manual workflow inputs](https://docs.github.com/en/actions/how-tos/write-workflows/choose-when-workflows-run/trigger-a-workflow).
+The current [Apple Silicon](https://github.com/actions/runner-images/blob/main/images/macos/macos-15-arm64-Readme.md)
+and [Intel](https://github.com/actions/runner-images/blob/main/images/macos/macos-15-Readme.md)
+images list Android Platform 36 and Build-Tools 36.0.0; the workflow verifies
+their presence because hosted images can change. GitHub may charge hosted
+macOS minutes for a private repository; review your account's Actions usage
+before manually starting the job.
+
+## Current limits
+
+The Windows-hosted Android emulator run and latest offline suite (115 passing,
+one skipped symlink test) are documented in [validation](VALIDATION.md). There
+has been no local macOS execution yet.
+Appium's optional UI transport was tested on Windows only. The Frida live
+hook was blocked on the Windows-hosted emulator and remains unvalidated on
+Mac. The synthetic lab is not a FULL/NO_PROTECTION target assessment, and
+iOS remains unsupported.
