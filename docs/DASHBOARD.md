@@ -6,6 +6,13 @@ The root page's **Viewer configuration** shows which config located the local da
 
 The dashboard **rebuilds each view** from the frozen plan, append-only attempts, and managed evidence. It revalidates stored PASS/FAIL claims before displaying them. A changed or missing evidence file cannot leave a stale PASS visible merely because an older `report.json` exists. A broken plan or run appears as unavailable.
 
+The root page also lists bounded metadata from `tools mobsf`, `tools appium`,
+and `tools frida` under **External tool observations**. It reads only records
+matching the viewer's scope and package, excludes invalid records, and never
+shows raw MobSF reports, UI source, screenshots, or Frida output. These
+records are local metadata, not independently revalidated assessment attempts;
+they cannot change a run gate. See [external tools](TOOLS.md).
+
 Evidence pages expose opaque ID, digest, size, capture time, collector, attempt, artifact hash, and device serial. They do not serve screenshot bytes, restricted originals, sanitized log content, or portable report files. The server accepts GET only, checks the Host header, validates UUID run IDs and hex evidence IDs, and escapes imported text before HTML output. Responses use `no-store`, a restrictive Content Security Policy, and `nosniff`.
 
 Example from the project root, after setting the same `HARNESS_DEVICE_SERIAL` and `HARNESS_EVIDENCE_ROOT` used for the run:

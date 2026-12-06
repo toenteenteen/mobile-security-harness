@@ -2,6 +2,18 @@
 
 Started: 2026-12-05; last updated: 2026-12-06 (Asia/Bangkok). This project was created because the referenced prior MVP source/ZIP was not supplied locally. Preserve existing lab source and data; inspect the latest Git diff and validation before continuing.
 
+Current external-tool checkpoint: `tools` CLI now exposes scope-bound MobSF
+static scan, synthetic Appium UI observation, and synthetic Frida log
+observation. Their bounded metadata is listed separately from assessment
+verdicts in the dashboard and via the MCP `tool_observations` action. The
+14-tool MCP registry supports Claude Code/Desktop; MobSF upload through MCP
+requires an explicit private origin, key-variable name, and startup opt-in.
+Claude Code connected in an isolated Windows config. The local Windows suite
+passed **137 tests (one skipped)**. A real MobSF service, new scoped Appium
+session, successful Frida hook, Mac emulator, Claude Desktop on Mac, and
+target-app execution remain unvalidated. See [external tools](docs/TOOLS.md),
+[Claude setup](docs/CLAUDE.md), and [fit assessment](docs/TOOL_EVALUATION.md).
+
 Implemented and observed: signed synthetic log and provider/helper APKs; APK package/signature/SHA inspection; explicit device discovery and lease; installed base-APK byte comparison; UIAutomator hierarchy and resource-ID replay; bounded app-PID log capture; screenshot and trace evidence; context-bound deterministic evaluation; append-only attempts; conservative coverage/reports; pinned official MASVS v2.1.0, MASWE v1.0.0 and MASTG v2.0.0 imports. Bounded typed agent replay completed one emulator UI action; MCP stdio interoperation was checked with the official Python SDK. The full suite passed **110/110 tests in 6.330 seconds** using the project-dedicated venv at `T:\UserTemp\mobile-security-harness\.venv`. Original MVP baseline was unavailable.
 
 Primary corrected live lab run `7ecf72f1-b59e-4492-ba9e-363fe939f14e` on isolated emulator-5582 (Android 14/API 34), after strict report revalidation and foreground/collector checks: selected signed APK and installed base APK matched byte for byte before/after; secure UI/log case PASS, insecure synthetic log case FAIL, deliberate missing-capture case BLOCKED/INCONCLUSIVE after UI completion. Coverage: 2/3 verified outcomes, one pass, one fail, one blocked. Gate remains non-ready. Reports are at `T:\UserTemp\mobile-security-harness\reports\7ecf72f1-b59e-4492-ba9e-363fe939f14e`. The first lab run `3abf5bbe-899f-4931-9160-b56250015a39` and earlier emulator-5562 PIN-keyguard/PID-race runs remain historical. This is emulator lab evidence only, not a production target assessment.
@@ -28,12 +40,12 @@ Auxiliary evidence retest `154e5177-5f49-4f4b-8570-74c64b9dfd9a` ran only the se
 
 Remaining reliability gaps: a forced process termination can leave a stale device lease that needs operator review; automatic disconnect recovery and restoration of every changed environment setting are not validated. Frozen-plan and checkpoint integrity have passing contract tests. See [TASKS](TASKS.md) and [limitations](docs/KNOWN_LIMITATIONS.md).
 
-Last validated commands: `T:\UserTemp\mobile-security-harness\.venv\Scripts\python.exe -X pycache_prefix=T:\UserTemp\mobile-security-harness\pycache -m unittest discover -s tests -q` (110 pass), `python -m harness demo --offline`, `python -m harness catalog sync --details-file ...`, `python -m harness catalog applicability --details-file ...`, `python -m harness static run --config configs/lab.example.json --policy configs/lab-static-policy.json`, and `python -m harness report --run 08437241-d1b1-4c14-9cc1-a0bbdbc28e19`. The post-checkpoint emulator lab run `28155814-832c-4ad4-89c5-e85be1162418` completed secure/insecure/blocked cases with the expected non-ready gate. Set the scoped environment variables shown in [README](README.md) for live commands.
+Latest local check: `python -B -m unittest discover -s tests -q` passed 137 tests with one skip, and `python -B -m harness tools status` returned the three registered integrations. Earlier validated commands include `python -m harness demo --offline`, `python -m harness catalog sync --details-file ...`, `python -m harness catalog applicability --details-file ...`, `python -m harness static run --config configs/lab.example.json --policy configs/lab-static-policy.json`, and `python -m harness report --run 08437241-d1b1-4c14-9cc1-a0bbdbc28e19`. The post-checkpoint emulator lab run `28155814-832c-4ad4-89c5-e85be1162418` completed secure/insecure/blocked cases with the expected non-ready gate. Set the scoped environment variables shown in [README](README.md) for live commands.
 
-Next executable action: build another controlled synthetic lab family, such as storage, with secure/insecure/blocked ground truth and a separate assessment plan. Revisit a device-side Frida channel only with explicit device authorization. A real MobSF service and FULL/NO_PROTECTION target work need approved inputs; [UAT onboarding](docs/UAT_ONBOARDING.md) lists the minimum inputs. Continue the highest-priority unchecked item in [TASKS](TASKS.md).
+Next executable validation: run the scoped MobSF adapter against a private local service with a synthetic APK, and run the Appium wrapper on the selected lab emulator. A matching Frida device-side channel is still needed for a live hook. FULL/NO_PROTECTION target work needs approved inputs; [UAT onboarding](docs/UAT_ONBOARDING.md) lists them. Continue the highest-priority unchecked item in [TASKS](TASKS.md).
 
 An unexecuted Bitbucket Pipelines example separates generic offline tests from a manually triggered self-hosted Windows device job; its YAML was parsed locally, but Bitbucket acceptance and runner behavior were not tested.
 
 Editable packaging and `mobile-harness.exe --help` succeeded from an identical source copy in `T:\UserTemp\mobile-security-harness\harness-package-0dxzlywj`. Direct editable installation from mounted `F:` stalled in setuptools and was interrupted; source module entry points remain validated.
 
-`python -B -m harness dashboard --config configs/lab.example.json --port 8765` serves a read-only loopback view of revalidated runs and metadata-only evidence links. Three targeted dashboard tests passed; no remote deployment or user authentication was tested.
+`python -B -m harness dashboard --config configs/lab.example.json --port 8765` serves a read-only loopback view of revalidated runs, metadata-only evidence links, and separate scope-matched external-tool metadata. No remote deployment or user authentication was tested.

@@ -21,6 +21,10 @@ from urllib.error import HTTPError, URLError
 from urllib.parse import urlencode, urlsplit
 from urllib.request import HTTPRedirectHandler, ProxyHandler, Request, build_opener
 
+from .artifact import ArtifactError, ArtifactIdentity, inspect_apk
+from .config import ScopeConfig
+from .tool_observations import MAX_RECORD_BYTES
+
 
 MAX_REPORT_BYTES = 16 * 1024 * 1024
 MAX_APK_BYTES = 64 * 1024 * 1024
@@ -85,6 +89,22 @@ class MobSFImport:
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
+
+
+@dataclass(frozen=True)
+class MobSFScopedScan:
+    """A private scanner import tied to one inspected, authorized APK."""
+
+    scanner_import: MobSFImport
+    observation: dict[str, Any]
+    observation_path: str
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "scanner_import": self.scanner_import.to_dict(),
+            "observation": self.observation,
+            "observation_path": self.observation_path,
+        }
 
 
 @dataclass(frozen=True)
@@ -459,12 +479,18 @@ class MobSFClient:
             raise MobSFError("MobSF private service is unavailable or timed out") from exc
 
     def scan_apk(self, artifact_path: str | Path, *, allowed_artifact_root: str | Path,
-                 expected_package: str | None = None) -> MobSFImport:
+                 expected_package: str | None = None,
+                 expected_sha256: str | None = None) -> MobSFImport:
         """Upload, scan, fetch JSON and import; a scan result is never PASS."""
         if not self.connection.allow_upload:
             raise MobSFError("MobSF artifact upload is disabled by policy")
         apk = _read_confined(artifact_path, allowed_artifact_root,
                              self.connection.max_apk_bytes, ".apk")
+        if expected_sha256 is not None:
+            if (not isinstance(expected_sha256, str)
+                    or not _HEX_SHA256.fullmatch(expected_sha256)
+                    or hashlib.sha256(apk).hexdigest() != expected_sha256):
+                raise MobSFError("APK changed after identity inspection; upload refused")
         actual_md5 = hashlib.md5(apk, usedforsecurity=False).hexdigest()
         boundary = "mobsf-" + secrets.token_hex(16)
         head = (f"--{boundary}\r\nContent-Disposition: form-data; name=\"file\"; "
@@ -495,3 +521,109 @@ class MobSFClient:
                             limit=self.connection.max_report_bytes)
         return _import_bytes(report, apk, source="PRIVATE_REST",
                              expected_package=expected_package)
+
+
+def _observation_directory(evidence_root: Path) -> Path:
+    """Create a confined directory for sanitized tool observations."""
+    if _is_link(evidence_root):
+        raise MobSFError("evidence root must not be a symlink or junction")
+    try:
+        evidence_root.mkdir(parents=True, exist_ok=True)
+        current = evidence_root.resolve(strict=True)
+        for part in ("tool-observations", "mobsf"):
+            child = current / part
+            if _is_link(child):
+                raise MobSFError("tool observation directory must not be a symlink or junction")
+            child.mkdir(mode=0o700, exist_ok=True)
+            resolved = child.resolve(strict=True)
+            if resolved.parent != current:
+                raise MobSFError("tool observation directory escapes evidence root")
+            current = resolved
+        return current
+    except (OSError, RuntimeError, ValueError) as exc:
+        if isinstance(exc, MobSFError):
+            raise
+        raise MobSFError("could not create confined tool observation directory") from exc
+
+
+def _save_observation(evidence_root: Path, observation: dict[str, Any]) -> str:
+    payload = (json.dumps(observation, sort_keys=True, separators=(",", ":")) + "\n").encode("utf-8")
+    if len(payload) > MAX_RECORD_BYTES:
+        raise MobSFError("MobSF observation exceeds the tool metadata size limit")
+    folder = _observation_directory(evidence_root)
+    observation_id = secrets.token_hex(16)
+    destination = folder / f"{observation_id}.json"
+    temporary = folder / f".{observation_id}.tmp"
+    try:
+        descriptor = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+        with os.fdopen(descriptor, "wb") as stream:
+            stream.write(payload)
+            stream.flush()
+            os.fsync(stream.fileno())
+        os.replace(temporary, destination)
+    except OSError as exc:
+        temporary.unlink(missing_ok=True)
+        raise MobSFError("could not save MobSF observation") from exc
+    return str(destination)
+
+
+def scan_scoped_apk(scope: ScopeConfig, connection: MobSFConnection) -> MobSFScopedScan:
+    """Inspect and scan one scoped APK, retaining only a sanitized import record.
+
+    The service still receives APK bytes, so the caller must explicitly opt in
+    through ``connection.allow_upload``. This record is not a security verdict.
+    """
+    if not isinstance(scope, ScopeConfig):
+        raise MobSFError("a validated scope config is required")
+    if not all(isinstance(value, str) and value.strip()
+               for value in (scope.scope_id, scope.authorization, scope.package_id)):
+        raise MobSFError("scope ID, authorization, and package are required")
+    if scope.package_id not in scope.allowed_packages:
+        raise MobSFError("configured package is outside allowed_packages")
+    if not connection.allow_upload:
+        raise MobSFError("MobSF artifact upload is disabled by policy")
+    try:
+        identity: ArtifactIdentity = inspect_apk(scope.artifact_path)
+    except ArtifactError as exc:
+        raise MobSFError("APK identity or signature inspection failed") from exc
+    if identity.package_id != scope.package_id or not identity.signature_verified:
+        raise MobSFError("inspected APK identity differs from approved scope")
+    imported = MobSFClient(connection).scan_apk(
+        scope.artifact_path,
+        allowed_artifact_root=scope.artifact_path.parent,
+        expected_package=scope.package_id,
+        expected_sha256=identity.sha256,
+    )
+    if imported.artifact_sha256 != identity.sha256:
+        raise MobSFError("scanner import differs from inspected APK")
+    candidate_counts: dict[str, int] = {}
+    for candidate in imported.scanner_candidates:
+        candidate_counts[candidate.section] = candidate_counts.get(candidate.section, 0) + 1
+    candidate_digests = sorted(candidate.record_sha256
+                               for candidate in imported.scanner_candidates)
+    candidate_records_sha256 = hashlib.sha256(
+        "\n".join(candidate_digests).encode("ascii")
+    ).hexdigest()
+    observation: dict[str, Any] = {
+        "schema_version": 1,
+        "tool": "mobsf",
+        "scope_id": scope.scope_id,
+        "build_variant": scope.build_variant,
+        "package_id": identity.package_id,
+        "artifact_sha256": identity.sha256,
+        "artifact_signer_sha256": identity.signer_sha256,
+        "scanner_report_sha256": imported.report_sha256,
+        "scanner_version_claim": imported.reported_version,
+        "contract_status": imported.contract_status,
+        "identity_status": imported.identity_status,
+        "source": imported.source,
+        "imported_at_utc": imported.imported_at_utc,
+        "validation_kind": "IMPORT",
+        "security_verdict": None,
+        "candidate_count": len(imported.scanner_candidates),
+        "candidate_counts": candidate_counts,
+        "candidate_records_sha256": candidate_records_sha256,
+        "unparsed_section_count": len(imported.unparsed_sections),
+    }
+    path = _save_observation(scope.evidence_root, observation)
+    return MobSFScopedScan(imported, observation, path)

@@ -20,6 +20,7 @@ from .evaluation import AttemptStore
 from .evidence import EvidenceStore
 from .reports import build_report, gate_status
 from .runner import RunError, load_plan
+from .tool_observations import list_tool_observations
 
 
 RUN_ID = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")
@@ -259,6 +260,37 @@ def _gate_panel(report: dict | None, *, run_id: str | None = None) -> str:
     )
 
 
+def _tool_observations_panel(config: ScopeConfig) -> str:
+    """Display only scope-matched metadata, separate from assessment verdicts."""
+    inventory = list_tool_observations(config, limit=20)
+    rows = "".join(
+        "<tr>"
+        f"<td><strong>{_h({'mobsf': 'MobSF', 'appium': 'Appium', 'frida': 'Frida'}[item['tool']])}</strong>"
+        f"<small class='subline'>{_h(item['validation_kind'])}</small></td>"
+        f"<td>{_pill(item['status'], 'neutral')}</td>"
+        f"<td class='number'>{_h(item['candidate_count']) if item['tool'] == 'mobsf' else '—'}</td>"
+        f"<td><code>{_h(item['artifact_sha256'])}</code></td>"
+        f"<td><small>{_h(item['captured_at'] or 'Time unavailable')}</small></td>"
+        "</tr>"
+        for item in inventory["entries"]
+    )
+    content = (
+        "<div class='table-scroll'><table><caption class='sr-only'>Stored external tool metadata</caption>"
+        "<thead><tr><th scope='col'>Tool</th><th scope='col'>Observation</th>"
+        "<th scope='col'>Candidates</th><th scope='col'>APK SHA-256</th><th scope='col'>Recorded</th>"
+        "</tr></thead><tbody>" + rows + "</tbody></table></div>"
+        if rows else "<div class='empty'>No external tool observations for this scope yet.</div>"
+    )
+    invalid = (f" {_h(inventory['invalid_count'])} invalid or out-of-scope record(s) were excluded."
+               if inventory["invalid_count"] else "")
+    return (
+        "<section class='section' aria-labelledby='tools-title'><div class='section-head'><div>"
+        "<h2 id='tools-title'>External tool observations</h2>"
+        "<p>Stored scanner and instrumentation metadata; these do not change a run gate."
+        + invalid + "</p></div></div>" + content + "</section>"
+    )
+
+
 def render_index(config: ScopeConfig, *, status: str = "all") -> bytes:
     if status not in {"all", "ready", "failed", "blocked"}:
         raise DashboardError("Invalid status filter")
@@ -347,7 +379,7 @@ def render_index(config: ScopeConfig, *, status: str = "all") -> bytes:
         f"<p>Showing {_h(len(rows))} of {_h(len(available))} available runs. "
         "PASS and FAIL are revalidated from managed evidence on request.</p></div>"
         f"<nav class='filter' aria-label='Filter run status'>{filter_links}</nav></div>"
-        + table + "</section>" + unavailable
+        + table + "</section>" + _tool_observations_panel(config) + unavailable
     )
     return _layout("Mobile security runs", body)
 

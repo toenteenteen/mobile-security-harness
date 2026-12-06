@@ -73,7 +73,15 @@ class AgentTests(unittest.TestCase):
             tools.call("ui_action", {"selector": {"text": "OK"}, "unexpected": "x"})
         with self.assertRaisesRegex(AgentError, "limit"):
             tools.call("catalog_query", {"limit": True})
-        self.assertEqual(len(tools.list_tools()), 10)
+        self.assertEqual(len(tools.list_tools()), 14)
+        with self.assertRaisesRegex(AgentError, "MobSF upload is disabled"):
+            tools.call("mobsf_scan", {})
+        with self.assertRaisesRegex(AgentError, "unknown"):
+            tools.call("mobsf_scan", {"url": "https://outside.example"})
+        with self.assertRaisesRegex(AgentError, "registered synthetic Frida workflows"):
+            tools.call("frida_observe", {"workflow": "unapproved"})
+        with self.assertRaisesRegex(AgentError, "5 to 30"):
+            tools.call("frida_observe", {"workflow": "secure_log_control", "seconds": 60})
 
     def test_external_model_transfer_requires_policy_and_credentials(self):
         provider = HTTPJSONProvider("https://model.example.invalid/propose", token_env="HARNESS_MODEL_TOKEN")

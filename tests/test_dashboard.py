@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from http.client import HTTPConnection
+import json
 from pathlib import Path
 import tempfile
 import threading
@@ -31,6 +32,26 @@ def one_plan(config: ScopeConfig, run_id: str, *, unit_id: str = "ORG-LAB-LOG-00
 
 
 class DashboardTests(unittest.TestCase):
+    def test_external_tool_metadata_is_separate_from_gate_and_raw_content(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            config = config_for(Path(tmp))
+            folder = config.evidence_root / "tool-observations" / "mobsf"
+            folder.mkdir(parents=True)
+            record = {
+                "schema_version": 1, "tool": "mobsf", "scope_id": config.scope_id,
+                "package_id": config.package_id, "artifact_sha256": "a" * 64,
+                "validation_kind": "IMPORT", "security_verdict": None,
+                "candidate_count": 2, "imported_at_utc": "2026-12-06T00:00:00+00:00",
+                "untrusted_detail": "<script>secret</script>",
+            }
+            (folder / ("c" * 32 + ".json")).write_text(json.dumps(record), encoding="utf-8")
+            html = render_index(config).decode("utf-8")
+            self.assertIn("External tool observations", html)
+            self.assertIn("Stored scanner and instrumentation metadata", html)
+            self.assertIn("MobSF", html)
+            self.assertNotIn("<script>secret</script>", html)
+            self.assertNotIn("&lt;script&gt;secret&lt;/script&gt;", html)
+
     def test_run_scope_comes_from_its_frozen_plan_not_viewer_config(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             config = config_for(Path(tmp))

@@ -72,6 +72,10 @@ python -B -m harness catalog applicability --plan configs/lab-applicability.exam
 python -B -m harness static inspect --config configs/lab.example.json --policy configs/lab-static-policy.json
 python -B -m harness static run --config configs/lab.example.json --policy configs/lab-static-policy.json
 python -B -m harness mobsf inspect --report PATH_TO_MOBSF_JSON --report-root REPORT_DIRECTORY --apk PATH_TO_APK --apk-root APK_DIRECTORY --expected-package com.example.authorizedapp
+python -B -m harness tools status --config configs/lab.example.json
+python -B -m harness tools mobsf --config configs/lab.example.json --url http://127.0.0.1:8000 --key-env MOBSF_API_KEY --allow-upload
+python -B -m harness tools appium --config configs/lab.example.json --url http://127.0.0.1:4725
+python -B -m harness tools frida --config configs/lab.example.json --workflow secure_log_control
 python -B -m harness platform-resume --config configs/platform-lab.example.json --run RUN_ID
 python -B -m harness replay --config configs/lab.example.json --workflow secure_log_control
 python -B -m harness resume --config configs/lab.example.json --run RUN_ID
@@ -89,13 +93,13 @@ python -B -m harness mcp serve --config configs/lab.example.json
 
 `static run` stores three narrow compiled-manifest checks as managed artifact evidence and separate artifact-level execution units. A ready gate from that run means only those three approved flags matched; it does not assess a full MASVS control or the target app. `catalog applicability` is a read-only synthetic-lab plan: its two proposed partial links do not change the 394 obligations' `UNKNOWN`/`NOT_ASSESSED` states.
 
-`mobsf inspect` checks a local report against the actual APK hash and returns scanner candidates with `validation_kind=IMPORT` and no security verdict. A private REST scan is also available through `mobsf scan --apk PATH --apk-root DIRECTORY --expected-package PACKAGE --url https://PRIVATE_IP:PORT --key-env MOBSF_API_KEY --allow-upload`; the API key must already be in that environment variable. No real MobSF service or target APK was available for validation. See [MobSF adapter](docs/MOBSF.md) for network restrictions, supported fields, and exact limits.
+`mobsf inspect` checks a local report against the actual APK hash and returns scanner candidates with `validation_kind=IMPORT` and no security verdict. A private REST scan is also available through `mobsf scan --apk PATH --apk-root DIRECTORY --expected-package PACKAGE --url https://PRIVATE_IP:PORT --key-env MOBSF_API_KEY --allow-upload`; the API key must already be in that environment variable. `tools mobsf` additionally binds the scan to the approved scope, independently checks the signed APK, and saves sanitized candidate metadata. `tools appium` and `tools frida` are bounded synthetic-lab observations with null verdicts. Their records appear in the dashboard separately from run gates. No real MobSF service or target APK was available for validation. See the [external tools guide](docs/TOOLS.md) and [MobSF adapter](docs/MOBSF.md).
 
-The optional [Frida lab observer](docs/FRIDA.md) has a bounded, synthetic-app-only API and fixture tests. Live attach on this emulator failed because the remote Frida connection closed before hook readiness; it produced no runtime hook observation or security verdict.
+The optional [Frida lab observer](docs/FRIDA.md) has a bounded, synthetic-app-only CLI/API and fixture tests. Live attach on this emulator failed because the remote Frida connection closed before hook readiness; it produced no runtime hook observation or security verdict.
 
-`explore` executes bounded, typed proposals in deterministic replay or an explicitly configured HTTPS provider mode. Its offline replay tests validate dispatch, budgets, and prompt-injection resistance; they do not establish target-app security. `mcp serve` binds tools to one startup scope over local stdio. See [agent/MCP notes](docs/AGENT_MCP.md) when using Codex.
+`explore` executes bounded, typed proposals in deterministic replay or an explicitly configured HTTPS provider mode. Its offline replay tests validate dispatch, budgets, and prompt-injection resistance; they do not establish target-app security. `mcp serve` binds 14 typed tools to one startup scope over local stdio, including startup-gated MobSF upload and synthetic Appium/Frida observations. See [agent/MCP notes](docs/AGENT_MCP.md) and the [Claude Code/Desktop guide](docs/CLAUDE.md).
 
-`dashboard` serves a read-only pentest workbench on `127.0.0.1`. It shows the viewer configuration separately from each run's frozen plan, revalidates outcomes from stored attempts and managed evidence, and links to evidence metadata without serving raw logs or screenshots. Gate blockers and historical failures remain visible; the interface does not change release-gate results. See [dashboard guide](docs/DASHBOARD.md).
+`dashboard` serves a read-only pentest workbench on `127.0.0.1`. It shows the viewer configuration separately from each run's frozen plan, revalidates outcomes from stored attempts and managed evidence, and links to evidence metadata without serving raw logs or screenshots. It also shows external-tool observation metadata separately from gate outcomes. Gate blockers and historical failures remain visible; the interface does not change release-gate results. See [dashboard guide](docs/DASHBOARD.md).
 
 `evidence retention` previews expired managed content without reading or printing it. Add `--apply` only after reviewing the IDs and run IDs: it retires linked originals and sanitized derivatives, preserves metadata and a retirement marker, and requires regenerating affected reports. A retired artifact can no longer support report-time PASS/FAIL verification; the historical recorded result remains visible. The local marker is not tamper-proof against a host administrator.
 
@@ -105,6 +109,7 @@ Exit codes: `0` means the command succeeded (and a report gate, if applicable, p
 
 - [Architecture](docs/ARCHITECTURE.md), [security model](docs/SECURITY_MODEL.md), and [coverage rules](docs/COVERAGE.md)
 - [macOS setup and manual CI check](docs/MACOS.md)
+- [External tools](docs/TOOLS.md), [Claude MCP connection](docs/CLAUDE.md), and [tool-fit assessment](docs/TOOL_EVALUATION.md)
 - [Target UAT onboarding inputs](docs/UAT_ONBOARDING.md)
 - [Validation evidence](docs/VALIDATION.md), [known limitations](docs/KNOWN_LIMITATIONS.md), and [tool compatibility](docs/TOOL_COMPATIBILITY.md)
 - [Local lab operations and retained artifacts](docs/LAB_OPERATIONS.md)

@@ -7,7 +7,7 @@ import json
 import re
 from urllib.error import HTTPError, URLError
 from urllib.parse import urlsplit
-from urllib.request import HTTPRedirectHandler, Request, build_opener
+from urllib.request import HTTPRedirectHandler, ProxyHandler, Request, build_opener
 
 
 class AppiumError(RuntimeError):
@@ -22,14 +22,20 @@ class _NoRedirect(HTTPRedirectHandler):
 class AppiumAdapter:
     def __init__(self, server_url: str = "http://127.0.0.1:4723", *, timeout: int = 30):
         parsed = urlsplit(server_url)
-        if parsed.scheme != "http" or parsed.hostname not in {"127.0.0.1", "localhost", "::1"}:
-            raise AppiumError("Appium endpoint must use loopback HTTP in this adapter")
+        try:
+            port = parsed.port
+        except ValueError as exc:
+            raise AppiumError("Appium endpoint has an invalid port") from exc
+        if (parsed.scheme != "http" or parsed.hostname not in {"127.0.0.1", "localhost", "::1"}
+                or port is None or port == 0 or parsed.username or parsed.password
+                or parsed.path not in {"", "/"} or parsed.query or parsed.fragment):
+            raise AppiumError("Appium endpoint must be a loopback HTTP origin with an explicit port")
         if not 1 <= timeout <= 120:
             raise AppiumError("Appium timeout must be 1..120 seconds")
         self.url = server_url.rstrip("/")
         self.timeout = timeout
         self.session_id: str | None = None
-        self._opener = build_opener(_NoRedirect)
+        self._opener = build_opener(ProxyHandler({}), _NoRedirect)
 
     def _request(self, method: str, path: str, payload: dict | None = None) -> object:
         data = None if payload is None else json.dumps(payload).encode("utf-8")

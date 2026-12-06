@@ -10,6 +10,15 @@ After the macOS portability, pentest UI, and signer-output changes, the Windows 
 
 On 2026-12-06 the manual workflow passed on hosted [macOS 15 Apple Silicon](https://github.com/toenteenteen/mobile-security-harness/actions/runs/47611261933) and [macOS 15 Intel](https://github.com/toenteenteen/mobile-security-harness/actions/runs/47611408376), both at commit `9a6997f`. Each run installed the wheel outside the checkout, built and inspected all three signed synthetic APKs, completed **121 tests, OK (skipped=1)**, and completed the fixture demo. The Mac skip is the test that expects a built APK inside the checkout; CI deliberately builds APKs under the runner's temporary directory and inspects them there. Two earlier Apple Silicon attempts exposed an `apksigner` signer-label format difference; the passing runs include the corrected strict parser. These runs do not exercise an Android emulator, a local user Mac, or any FULL/NO_PROTECTION target app.
 
+After the external-tool and Claude MCP integration, the Windows local suite
+completed **137 tests, OK (skipped=1)**. The new tests cover scoped MobSF
+identity and fake-server behavior, Appium lab scope/cleanup/error redaction,
+Frida metadata inventory, dashboard separation, MCP registration, and
+loopback-only Appium origin validation. The 121-test Mac CI results above
+predate these additions; Mac runtime compatibility of the additions is still
+unverified. No real MobSF service, new scoped Appium live session, successful
+Frida hook, or target APK was tested in this pass.
+
 `python -B -m harness demo --offline`: fixture secure **PASS**, insecure **FAIL**, and disabled capture **INCONCLUSIVE/BLOCKED**. The report gate correctly returned `ready=false`, `exit_code=2`; the demo command itself returned 0 because all expected fixture behaviors were produced. Output is under the user's OS temp directory and is labeled `FIXTURE`.
 
 ## Android lab build and scope
@@ -54,7 +63,7 @@ Direct `pip install --no-deps -e .` from the mounted `F:` workspace stalled duri
 
 `bitbucket-pipelines.yml` was parsed locally with PyYAML and contains `default` offline and `custom` self-hosted Windows device jobs. **No Bitbucket pipeline or device job was executed.** See [CI setup](CI.md) for runner prerequisites and evidence retention policy.
 
-## macOS preparation — execution pending
+## macOS hosted CI passed; local emulator pending
 
 The [Mac guide](MACOS.md) and manual-only [macOS GitHub Actions workflow](../.github/workflows/macos-smoke.yml)
 were added on 2026-12-06. The workflow offers GitHub-hosted `macos-15` Apple
@@ -64,10 +73,9 @@ APKs from that wheel outside the checkout, then runs the offline suite and
 fixture demo. It publishes no APK, keystore, or evidence artifact. Local
 PyYAML parsing confirmed the workflow has only a manual trigger, the two
 permitted runner choices, and eight steps.
-**Neither that workflow nor a local Mac run
-has executed yet**, so the Windows emulator outcomes above are not Mac-host
-validation. The CI check also does not run an Android emulator or a target
-app.
+The workflow later passed on both hosted Mac architectures, as recorded at
+the top of this document. No local user Mac emulator or target-app run has
+executed. The hosted CI check does not run an Android emulator.
 
 ## Standards and compatibility checks
 
@@ -79,7 +87,7 @@ After adding UI trace and screenshot IDs to persisted evaluations, secure-only e
 
 ## Agent and MCP checks
 
-`python -B -m harness explore --config configs/lab.example.json --replay-plan configs/agent-live-lab.example.json --budget-steps 4` completed one real typed `workflow_replay` action on emulator-5582, with selected installed APK verification, UI tap, and postcondition. Checkpoint: `T:\UserTemp\mobile-security-harness\agent\40c90998-7651-4442-a0b1-c05c1b450b97.json`. The planner produced **no security verdict**. An offline catalog replay also completed. The official Python MCP SDK 1.28.0 independently initialized the stdio server, listed ten tools, and called `catalog_query`; this validates local protocol interoperability, not a Codex-hosted session. See [Agent/MCP integration](AGENT_MCP.md).
+`python -B -m harness explore --config configs/lab.example.json --replay-plan configs/agent-live-lab.example.json --budget-steps 4` completed one real typed `workflow_replay` action on emulator-5582, with selected installed APK verification, UI tap, and postcondition. Checkpoint: `T:\UserTemp\mobile-security-harness\agent\40c90998-7651-4442-a0b1-c05c1b450b97.json`. The planner produced **no security verdict**. An offline catalog replay also completed. The official Python MCP SDK 1.28.0 independently initialized the earlier ten-tool stdio server and called `catalog_query`; the expanded 14-tool registry passed local protocol tests and an isolated Claude Code connection check. These validate local protocol interoperability, not a Mac Claude Desktop session or target-app result. See [Agent/MCP integration](AGENT_MCP.md) and [Claude guide](CLAUDE.md).
 
 ## Independent CLI acceptance check
 

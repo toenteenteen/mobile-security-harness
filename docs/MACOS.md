@@ -92,8 +92,16 @@ python -B -m harness dashboard --config configs/lab.example.json --port 8765
 ```
 
 Open `http://127.0.0.1:8765/` on that Mac. The workbench is read-only and
-links to evidence metadata, not capture content. Press Ctrl+C to stop it.
+links to evidence metadata and scope-matched external-tool observations, not
+capture content. Press Ctrl+C to stop it.
 Use the matching configuration and evidence root for the run you want to view.
+
+After the synthetic lab works, the [external tools guide](TOOLS.md) gives
+Mac commands for a private MobSF static scan, a locally hosted Appium
+UiAutomator2 observation, and an optional Frida lab observer. The [Claude
+Code/Desktop guide](CLAUDE.md) registers the same scope-bound harness over
+local MCP stdio. These optional integrations are not required for the core
+ADB lab and do not turn scanner or UI observations into PASS/FAIL verdicts.
 
 Each full lab suite deliberately contains a secure negative control, an
 insecure synthetic case, and a blocked case. **Exit code 2 is expected** from
@@ -143,10 +151,10 @@ before manually starting the job.
 
 ## Current limits
 
-The Windows-hosted Android emulator run and latest offline suites (121 tests,
-one skipped test per host for different setup prerequisites) are documented in
-[validation](VALIDATION.md), alongside the passing hosted Mac runs. There has
-been no local Mac emulator execution yet.
+The Windows-hosted Android emulator run, the 137-test Windows suite (one
+skipped), and the earlier 121-test passing hosted Mac runs are documented in
+[validation](VALIDATION.md). The new external-tool and Claude changes have
+not yet run in Mac CI. There has been no local Mac emulator execution yet.
 Appium's optional UI transport was tested on Windows only. The Frida live
 hook was blocked on the Windows-hosted emulator and remains unvalidated on
 Mac. The synthetic lab is not a FULL/NO_PROTECTION target assessment, and

@@ -15,6 +15,10 @@
 - [x] Validate Appium 4/UiAutomator2 locally with project-local pinned Node packages and an emulator UI session. The W3C client has both fake-server contract and emulator transport validation; Appium is not yet the security assertion runner.
 - [ ] Validate MCP tools through a real Codex client session and an external provider only with permitted data transfer. Deterministic typed agent UI action was emulator validated; no model-result PASS.
 - [x] Add MobSF v4.6.9 local JSON candidate import and opt-in private REST client; validate the contract with fixtures and a fake server, without assigning PASS.
+- [x] Add `tools` CLI and 14-tool MCP registry for scoped MobSF static scan, synthetic Appium/Frida observation, and sanitized external-tool metadata. Claude Code connected to the local stdio server in an isolated Windows test; Mac Claude Desktop remains untested.
+- [x] Assess MobSF, Appium, Frida, Objection, drozer, and RMS by documented coverage and integration fit; record an evidence-based adoption order without claiming a detection benchmark.
+- [ ] Run the scoped MobSF path against a real private service with the signed synthetic APK; retain the null verdict until independently validated.
+- [ ] Run the scoped Appium wrapper against the synthetic lab on a selected emulator and verify its observation inventory; current live validation covers only the lower-level W3C transport.
 - [ ] Validate the MobSF client against a real approved private service/authorized APK and integrate independently validated candidates into managed evidence and assessment tasks.
 - [x] Add a bounded Frida observer contract for the synthetic log app; four fixture tests passed, with no security verdict.
 - [ ] Establish a device-authorized Frida server channel and validate a live hook before using instrumentation observations; two bounded emulator attach attempts failed before hook readiness.

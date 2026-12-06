@@ -76,6 +76,55 @@ suppression summaries as absence of weaknesses.
 
 ## Scan through an approved private MobSF server
 
+For a scan that joins the harness's authorized scope and local tool inventory,
+use the `tools mobsf` command (or `scan_scoped_apk` from Python):
+
+```bash
+# Set MOBSF_API_KEY from your local secret store first.
+python -B -m harness tools mobsf --config configs/lab.example.json \
+  --url http://127.0.0.1:8000 --key-env MOBSF_API_KEY --allow-upload
+```
+
+The command loads the configured APK and checks its package and signature
+independently with Android SDK `aapt2` and `apksigner`. It then compares
+the inspected SHA-256 with the exact bytes immediately before upload. The
+MobSF report must match that APK and the configured package. The API key and
+raw report are not saved by this path.
+
+```python
+from harness.config import load_config
+from harness.mobsf_adapter import MobSFConnection, scan_scoped_apk
+
+scope = load_config("configs/lab.example.json")
+connection = MobSFConnection(
+    base_url="http://127.0.0.1:8000",
+    api_key_env="MOBSF_API_KEY",
+    allow_upload=True,
+)
+result = scan_scoped_apk(scope, connection)
+print(result.observation_path)
+```
+
+Set the API key in the named environment variable. The scope config also
+requires its normal device-serial and evidence-root variables even though this
+particular scan does not operate on the device. The saved JSON is at
+`<evidence_root>/tool-observations/mobsf/<id>.json`. It contains scope and APK
+identity, a hash of the MobSF report, candidate counts, and one aggregate
+SHA-256 over newline-joined, sorted candidate-record digests (including
+duplicates), and
+`validation_kind: IMPORT` with `security_verdict: null`. It contains neither
+the raw report nor the key; it does not enter the PASS/FAIL evidence gate.
+The aggregate keeps the saved record within the 64 KiB tool-inventory limit
+even when the parser returns its maximum 5,000 candidates. The in-memory
+result retains individual candidates for immediate review.
+The function returns the parsed candidate summary in memory for immediate
+review. This path imports MobSF's static APK report, not a dynamic MobSF
+session. The reviewed MobSF REST contract is v4.6.9; other report versions
+are marked `UNVERIFIED_VERSION`.
+
+The older `mobsf scan` command below is a direct private REST adapter and
+does not write this scoped tool-observation record.
+
 The CLI requires an explicit upload flag for each call:
 
 ```powershell
@@ -122,9 +171,11 @@ python -B -m unittest discover -s tests -p test_mobsf_adapter.py -v
 ```
 
 These tests cover matching/wrong APK identity, empty and malformed sections,
-path and size confinement, endpoint/upload policy, and a synthetic loopback
-server executing upload → scan → report. They are **fixture and fake-server
-contract validation**. No MobSF endpoint or API key was configured, and no
+path and size confinement, endpoint/upload policy, identity-change rejection,
+5,000-candidate observation size and tool-inventory readability, sanitized
+observation persistence, and a synthetic loopback server executing
+upload → scan → report. They are **fixture and fake-server contract
+validation**. No real MobSF endpoint or API key was configured, and no
 service was listening on the default loopback port 8000 during this work.
 No authorized UAT APK was supplied. A real MobSF scan and target-artifact
 comparison therefore remain unvalidated. Scanner candidates are not yet

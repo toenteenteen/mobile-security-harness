@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+from dataclasses import replace
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 import os
@@ -12,9 +13,13 @@ import threading
 import unittest
 from unittest.mock import patch
 
+from harness.artifact import ArtifactIdentity
+from harness.config import ScopeConfig
 from harness.mobsf_adapter import (
-    MobSFClient, MobSFConnection, MobSFError, inspect_report_file,
+    MAX_CANDIDATES, MobSFClient, MobSFConnection, MobSFError,
+    inspect_report_file, scan_scoped_apk,
 )
+from harness.tool_observations import MAX_RECORD_BYTES, list_tool_observations
 
 
 def _report(apk: bytes, **changes: object) -> dict[str, object]:
@@ -42,6 +47,27 @@ def _report(apk: bytes, **changes: object) -> dict[str, object]:
     }
     value.update(changes)
     return value
+
+
+def _scope(root: Path, apk: Path) -> ScopeConfig:
+    return ScopeConfig(
+        scope_id="synthetic-mobsf-test", authorization="source-controlled lab",
+        artifact_path=apk, package_id="com.example.lab", build_variant="LAB",
+        device_serial="emulator-test", allowed_packages=("com.example.lab",),
+        allowed_hosts=(), workflow_path=root / "workflow.json",
+        evidence_root=root / "evidence", config_path=root / "scope.json",
+    )
+
+
+def _identity(apk: Path, content: bytes, *, package_id: str = "com.example.lab",
+              sha256: str | None = None) -> ArtifactIdentity:
+    return ArtifactIdentity(
+        path=str(apk), sha256=sha256 or hashlib.sha256(content).hexdigest(),
+        package_id=package_id, version_code="1", version_name="1.0",
+        min_sdk="23", target_sdk="34", signer_sha256="a" * 64,
+        signature_verified=True, aapt2_version="aapt2 test",
+        apksigner_version="apksigner test",
+    )
 
 
 class LocalImportTests(unittest.TestCase):
@@ -219,6 +245,63 @@ class EndpointPolicyTests(unittest.TestCase):
                 with self.assertRaisesRegex(MobSFError, "environment variable"):
                     enabled.scan_apk(apk, allowed_artifact_root=root)
 
+    def test_scoped_scan_rejects_mismatched_identity_before_upload(self) -> None:
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            apk = root / "lab.apk"
+            content = b"PK\x03\x04synthetic-lab"
+            apk.write_bytes(content)
+            connection = MobSFConnection("http://127.0.0.1:8000", "MOBSF_TEST_KEY",
+                                         allow_upload=True)
+            with patch("harness.mobsf_adapter.inspect_apk",
+                       return_value=_identity(apk, content, package_id="com.other.app")):
+                with self.assertRaisesRegex(MobSFError, "approved scope"):
+                    scan_scoped_apk(_scope(root, apk), connection)
+            with patch("harness.mobsf_adapter.inspect_apk",
+                       return_value=_identity(apk, content, sha256="0" * 64)):
+                with self.assertRaisesRegex(MobSFError, "changed after identity inspection"):
+                    scan_scoped_apk(_scope(root, apk), connection)
+            self.assertFalse((root / "evidence" / "tool-observations").exists())
+
+    def test_max_candidates_stay_within_tool_inventory_limit(self) -> None:
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            apk = root / "lab.apk"
+            content = b"PK\x03\x04synthetic-lab"
+            apk.write_bytes(content)
+            report = root / "mobsf.json"
+            findings = [
+                {"rule": f"synthetic_rule_{index}", "severity": "warning",
+                 "title": "Synthetic", "description": "bounded candidate"}
+                for index in range(MAX_CANDIDATES)
+            ]
+            report.write_text(json.dumps(_report(
+                content, manifest_analysis={"manifest_findings": findings},
+                code_analysis={"findings": {}}, permissions={})), encoding="utf-8")
+            imported = inspect_report_file(
+                report, apk, allowed_report_root=root, allowed_artifact_root=root,
+                expected_package="com.example.lab")
+            self.assertEqual(len(imported.scanner_candidates), MAX_CANDIDATES)
+            digests = sorted(item.record_sha256 for item in imported.scanner_candidates)
+            expected_digest = hashlib.sha256("\n".join(digests).encode("ascii")).hexdigest()
+            scope = _scope(root, apk)
+            connection = MobSFConnection("http://127.0.0.1:8000", "MOBSF_TEST_KEY",
+                                         allow_upload=True)
+            with patch("harness.mobsf_adapter.inspect_apk",
+                       return_value=_identity(apk, content)), patch(
+                           "harness.mobsf_adapter.MobSFClient.scan_apk",
+                           return_value=replace(imported, source="PRIVATE_REST")):
+                scoped = scan_scoped_apk(scope, connection)
+            saved = Path(scoped.observation_path).read_bytes()
+            self.assertLessEqual(len(saved), MAX_RECORD_BYTES)
+            self.assertEqual(scoped.observation["candidate_count"], MAX_CANDIDATES)
+            self.assertEqual(scoped.observation["candidate_records_sha256"],
+                             expected_digest)
+            self.assertNotIn("candidate_record_sha256", scoped.observation)
+            inventory = list_tool_observations(scope)
+            self.assertEqual(inventory["invalid_count"], 0)
+            self.assertEqual(inventory["entries"][0]["candidate_count"], MAX_CANDIDATES)
+
 
 class FakeRESTContractTests(unittest.TestCase):
     def test_upload_scan_report_sequence_and_no_verdict(self) -> None:
@@ -269,11 +352,31 @@ class FakeRESTContractTests(unittest.TestCase):
                 with patch.dict(os.environ, {"MOBSF_TEST_KEY": "synthetic-key"}):
                     result = MobSFClient(connection).scan_apk(
                         apk, allowed_artifact_root=root, expected_package="com.example.lab")
+                    with patch("harness.mobsf_adapter.inspect_apk",
+                               return_value=_identity(apk, apk_bytes)):
+                        scoped = scan_scoped_apk(_scope(root, apk), connection)
                 self.assertEqual(result.source, "PRIVATE_REST")
                 self.assertIsNone(result.verdict)
                 self.assertEqual([path for path, _ in seen], [
+                    "/api/v1/upload", "/api/v1/scan", "/api/v1/report_json",
                     "/api/v1/upload", "/api/v1/scan", "/api/v1/report_json"])
                 self.assertTrue(all(auth == "synthetic-key" for _, auth in seen))
+                self.assertEqual(scoped.observation["scope_id"], "synthetic-mobsf-test")
+                self.assertEqual(scoped.observation["validation_kind"], "IMPORT")
+                self.assertIsNone(scoped.observation["security_verdict"])
+                self.assertEqual(scoped.observation["artifact_sha256"],
+                                 hashlib.sha256(apk_bytes).hexdigest())
+                self.assertEqual(scoped.observation["candidate_counts"],
+                                 {"manifest_analysis": 1, "code_analysis": 1})
+                observation_file = Path(scoped.observation_path)
+                self.assertEqual(observation_file.parent,
+                                 root / "evidence" / "tool-observations" / "mobsf")
+                self.assertEqual(json.loads(observation_file.read_text(encoding="utf-8")),
+                                 scoped.observation)
+                saved = observation_file.read_text(encoding="utf-8")
+                self.assertNotIn("synthetic-key", saved)
+                self.assertNotIn("must not be returned", saved)
+                self.assertNotIn("Exported service", saved)
             finally:
                 server.shutdown()
                 server.server_close()

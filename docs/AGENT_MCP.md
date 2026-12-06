@@ -21,7 +21,7 @@ The supplied example queries the pinned catalog and finishes. For a fixture eval
 
 `run_agent` enforces step, elapsed time, reported token, and reported cost budgets, plus cancellation and repeated action detection. Checkpoints contain selected typed arguments, short rationale, tool output, usage, and status. They are local data files, not tamper-proof audit logs. The provider's private reasoning is neither requested nor stored. If a provider does not report tokens or cost, those quantities remain unmeasured; the step and time limits still apply.
 
-For live UI observation, bind a reviewed scope with `--config` and use `--observe-live` only after the selected package is installed and foreground. The UI tools verify the selected APK and installed package, acquire a device lease, confirm foreground package, and restrict nodes and postconditions to the target package. A changed UI state, ambiguous foreground, unrelated overlay, missing postcondition, or unresolved identity blocks the action. This path currently uses ADB UIAutomator hierarchy; Appium, OCR/vision, iOS, and generic target activity discovery remain separate work.
+For live UI observation, bind a reviewed scope with `--config` and use `--observe-live` only after the selected package is installed and foreground. The UI tools verify the selected APK and installed package, acquire a device lease, confirm foreground package, and restrict nodes and postconditions to the target package. A changed UI state, ambiguous foreground, unrelated overlay, missing postcondition, or unresolved identity blocks the action. The planner's live UI tools still use ADB UIAutomator hierarchy. The separate `appium_observe` MCP action runs one registered synthetic lab workflow; OCR/vision, iOS, and generic target activity discovery remain unsupported.
 
 ## Standalone HTTP planner contract
 
@@ -42,9 +42,9 @@ python -B -m harness mcp serve
 python -B -m harness mcp serve --config configs/lab.example.json
 ```
 
-The server exposes `capabilities`, `scope_validate`, `catalog_query`, `artifact_inventory`, `ui_observe`, `ui_action`, `workflow_replay`, `run_registered_tests`, `evidence_summary`, and `compare_runs`. Scope is bound at server startup. Tool arguments cannot choose a new config, package, device, host file, shell command, or arbitrary URL. The registered live suite is limited to the synthetic lab app and never installs automatically through MCP. Evidence summary returns metadata, not raw restricted evidence.
+The server exposes 14 typed tools: `capabilities`, `scope_validate`, `catalog_query`, `artifact_inventory`, `ui_observe`, `ui_action`, `workflow_replay`, `run_registered_tests`, `evidence_summary`, `compare_runs`, `tool_observations`, `mobsf_scan`, `frida_observe`, and `appium_observe`. Scope is bound at server startup. Tool arguments cannot choose a new config, package, device, host file, shell command, or arbitrary URL. The registered live suite is limited to the synthetic lab app and never installs automatically through MCP. Evidence and external-tool summaries return metadata, not raw restricted evidence. `mobsf_scan` requires a private origin, API-key variable name, and `--allow-mobsf-upload` at server startup; its call accepts no URL or file argument. Appium and Frida actions are synthetic-lab observations with null security verdicts.
 
-The stdio adapter implements the [MCP 2025-11-25 initialize and tools protocol](https://modelcontextprotocol.io/specification/2025-11-25/basic/lifecycle) over [newline-delimited UTF-8 JSON-RPC](https://modelcontextprotocol.io/specification/2025-11-25/basic/transports). It returns a method-not-found response to a modern `server/discover` probe so a client that supports the legacy handshake can fall back. Independent validation used the installed official Python MCP SDK 1.28.0 as a client: initialize, list 10 tools, and call `catalog_query` all succeeded. The current Codex CLI reports `codex-cli 0.169.0`; its `codex mcp add --help` accepts `codex mcp add <NAME> -- <COMMAND>...`.
+The stdio adapter implements the [MCP 2025-11-25 initialize and tools protocol](https://modelcontextprotocol.io/specification/2025-11-25/basic/lifecycle) over [newline-delimited UTF-8 JSON-RPC](https://modelcontextprotocol.io/specification/2025-11-25/basic/transports). It returns a method-not-found response to a modern `server/discover` probe so a client that supports the legacy handshake can fall back. Independent validation used the installed official Python MCP SDK 1.28.0 as a client for the original 10-tool registry; the current 14-tool registry passes local protocol tests and an isolated Claude Code connection test. The current Codex CLI reports `codex-cli 0.169.0`; its `codex mcp add --help` accepts `codex mcp add <NAME> -- <COMMAND>...`.
 
 To register a local server with Codex after the project environment is prepared, run a command like:
 
@@ -54,6 +54,8 @@ codex mcp list
 ```
 
 This registration changes the user's Codex configuration, so it is an operator setup step. An equivalent project-scoped `.codex/config.toml` entry uses `[mcp_servers.mobile_harness]` with `command`, `args`, and `cwd` per the [Codex MCP configuration reference](https://learn.chatgpt.com/docs/extend/mcp?surface=cli). The example scope must first be completed with an authorized APK, device serial, and authorization record. Codex account access does not provide a standalone model API credential.
+
+For Claude Code and Claude Desktop on macOS, see the [Claude MCP guide](CLAUDE.md). It includes the scope-bound stdio registration and optional startup-gated MobSF upload.
 
 ## Validation level
 

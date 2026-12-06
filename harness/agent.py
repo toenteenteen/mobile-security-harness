@@ -70,6 +70,10 @@ TOOL_DEFINITIONS: tuple[dict[str, Any], ...] = (
     {"name": "run_registered_tests", "description": "Run registered synthetic lab checks in fixture or authorized live lab mode; never install automatically.", "inputSchema": _schema({"mode": {"type": "string", "enum": ["offline_fixture", "live_lab"]}, "case": {"type": "string", "enum": ["all", "secure", "insecure", "blocked"]}}, ("mode",))},
     {"name": "evidence_summary", "description": "Summarize stored attempt metadata for a run without returning raw evidence.", "inputSchema": _schema({"run_id": {"type": "string", "pattern": "^[a-f0-9-]{36}$"}}, ("run_id",))},
     {"name": "compare_runs", "description": "Compare two frozen-run summaries without treating a latest PASS as closure.", "inputSchema": _schema({"baseline": {"type": "string", "pattern": "^[a-f0-9-]{36}$"}, "current": {"type": "string", "pattern": "^[a-f0-9-]{36}$"}}, ("baseline", "current"))},
+    {"name": "tool_observations", "description": "List bounded, scope-matched external-tool metadata without raw scanner or UI content.", "inputSchema": _schema({"limit": {"type": "integer", "minimum": 1, "maximum": 50}})},
+    {"name": "mobsf_scan", "description": "Upload the selected scoped APK only to the private MobSF origin explicitly enabled at server startup; scanner candidates have no verdict.", "inputSchema": _schema({})},
+    {"name": "frida_observe", "description": "Observe a registered synthetic Android lab workflow with Frida; no security verdict.", "inputSchema": _schema({"workflow": {"type": "string", "enum": ["secure_log_control", "insecure_log_case"]}, "seconds": {"type": "integer", "minimum": 5, "maximum": 30}}, ("workflow",))},
+    {"name": "appium_observe", "description": "Observe the registered secure synthetic Android lab UI workflow through a startup-bound loopback Appium server; no security verdict.", "inputSchema": _schema({})},
 )
 _TOOL_NAMES = frozenset(tool["name"] for tool in TOOL_DEFINITIONS)
 
@@ -93,8 +97,12 @@ def _run_id(value: Any) -> str:
 class HarnessTools:
     """A safe dispatch table bound to one scope supplied by the operator at launch."""
 
-    def __init__(self, config_path: str | Path | None = None):
+    def __init__(self, config_path: str | Path | None = None, *,
+                 mobsf_connection: Any = None,
+                 appium_url: str = "http://127.0.0.1:4723"):
         self.config_path = Path(config_path).resolve() if config_path else None
+        self.mobsf_connection = mobsf_connection
+        self.appium_url = appium_url
 
     def list_tools(self) -> list[dict[str, Any]]:
         return [dict(tool) for tool in TOOL_DEFINITIONS]
@@ -124,6 +132,12 @@ class HarnessTools:
             "live_execution": "requires configured signed lab APK, explicit device serial, authorized scope and online emulator",
             "agent_provider": "deterministic replay works offline; optional HTTP JSON provider needs explicit transfer authorization",
             "screen_channels": ["ADB_UIAUTOMATOR_HIERARCHY"],
+            "external_tools": {
+                "mobsf_scan_enabled": bool(self.mobsf_connection and self.mobsf_connection.allow_upload),
+                "appium_observe": "synthetic_lab_only; loopback server checked on call",
+                "frida_observe": "synthetic_lab_only; live hook not yet validated",
+                "tool_observations": "stored metadata only; no automatic security verdict",
+            },
             "unsupported": ["iOS adapter", "vision/OCR", "generic target app activity discovery", "unrestricted model-generated tests"],
             "security_verdict": None,
         }
@@ -335,6 +349,56 @@ class HarnessTools:
         config = self._scope(require_artifact=False)
         from .runner import compare_runs
         return compare_runs(config, baseline, current)
+
+    def _tool_tool_observations(self, arguments: Any) -> dict:
+        args = _args(arguments, optional=("limit",))
+        limit = args.get("limit", 20)
+        if type(limit) is not int or not 1 <= limit <= 50:
+            raise AgentError("limit must be an integer from 1 to 50")
+        from .tool_observations import list_tool_observations
+        return list_tool_observations(self._scope(require_artifact=False), limit=limit)
+
+    def _tool_mobsf_scan(self, arguments: Any) -> dict:
+        _args(arguments)
+        if self.mobsf_connection is None or not self.mobsf_connection.allow_upload:
+            raise AgentError("MobSF upload is disabled; enable a private origin at MCP server startup")
+        from .mobsf_adapter import scan_scoped_apk
+        result = scan_scoped_apk(self._scope(), self.mobsf_connection)
+        record = result.observation
+        return {"validation_kind": "IMPORT", "security_verdict": None,
+                "tool": "mobsf", "scope_id": record["scope_id"],
+                "package_id": record["package_id"],
+                "artifact_sha256": record["artifact_sha256"],
+                "scanner_report_sha256": record["scanner_report_sha256"],
+                "candidate_count": record["candidate_count"],
+                "candidate_counts": record["candidate_counts"],
+                "identity_status": record["identity_status"],
+                "observation_recorded": True}
+
+    def _tool_frida_observe(self, arguments: Any) -> dict:
+        args = _args(arguments, required=("workflow",), optional=("seconds",))
+        workflow, seconds = args["workflow"], args.get("seconds", 20)
+        if workflow not in {"secure_log_control", "insecure_log_case"}:
+            raise AgentError("Only registered synthetic Frida workflows are supported")
+        if type(seconds) is not int or not 5 <= seconds <= 30:
+            raise AgentError("seconds must be an integer from 5 to 30")
+        config = self._scope()
+        from .frida_adapter import observe_synthetic_log
+        from .tool_observations import save_frida_observation
+        observation = observe_synthetic_log(config, workflow, seconds=seconds)
+        save_frida_observation(config, observation)
+        result = observation.to_dict()
+        result.pop("cleanup_error", None)
+        result["observation_recorded"] = True
+        return result
+
+    def _tool_appium_observe(self, arguments: Any) -> dict:
+        _args(arguments)
+        from .appium_lab import observe_synthetic_ui
+        result = observe_synthetic_ui(self._scope(), server_url=self.appium_url).to_dict()
+        result.pop("metadata_path", None)
+        result["observation_recorded"] = True
+        return result
 
 
 class PlannerProvider(Protocol):

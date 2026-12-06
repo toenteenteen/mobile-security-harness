@@ -8,7 +8,7 @@ import json
 import threading
 import unittest
 
-from harness.appium_adapter import AppiumAdapter
+from harness.appium_adapter import AppiumAdapter, AppiumError
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -63,6 +63,13 @@ class Handler(BaseHTTPRequestHandler):
 
 
 class AppiumContractTests(unittest.TestCase):
+    def test_only_explicit_loopback_origin_is_accepted(self) -> None:
+        for url in ("http://127.0.0.1", "http://127.0.0.1:4723/other",
+                    "http://user:pass@127.0.0.1:4723", "http://127.0.0.1:4723/?x=1",
+                    "http://192.168.1.10:4723", "https://127.0.0.1:4723"):
+            with self.subTest(url=url), self.assertRaises(AppiumError):
+                AppiumAdapter(url)
+
     def test_local_w3c_session_and_semantic_tap(self) -> None:
         Handler.requests = []
         Handler.session_response_nested = False

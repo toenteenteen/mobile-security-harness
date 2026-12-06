@@ -66,6 +66,24 @@ def _parser() -> argparse.ArgumentParser:
     mobsf_scan.add_argument("--allow-upload", action="store_true", help="Explicitly permit private APK upload for this call")
     mobsf_scan.add_argument("--allow-private-http", action="store_true", help="Allow unencrypted HTTP to a non-loopback private IP")
 
+    tools = commands.add_parser("tools", help="Run scoped external-tool integrations and inspect their availability")
+    tools_sub = tools.add_subparsers(dest="tools_command", required=True)
+    tools_status = tools_sub.add_parser("status", help="Show local tool availability and integration maturity")
+    tools_status.add_argument("--config", type=Path, help="Show the selected assessment scope")
+    tools_mobsf = tools_sub.add_parser("mobsf", help="Scan the selected APK with a private MobSF service")
+    tools_mobsf.add_argument("--config", required=True, type=Path)
+    tools_mobsf.add_argument("--url", required=True, help="Literal private IP origin with port")
+    tools_mobsf.add_argument("--key-env", required=True, help="Environment variable containing the MobSF API key")
+    tools_mobsf.add_argument("--allow-upload", action="store_true", help="Explicitly permit the selected APK upload")
+    tools_mobsf.add_argument("--allow-private-http", action="store_true", help="Allow HTTP to a non-loopback private IP")
+    tools_frida = tools_sub.add_parser("frida", help="Observe a registered synthetic lab workflow with Frida")
+    tools_frida.add_argument("--config", required=True, type=Path)
+    tools_frida.add_argument("--workflow", required=True, choices=("secure_log_control", "insecure_log_case"))
+    tools_frida.add_argument("--seconds", type=int, default=20, help="Bounded observation time (5..30 seconds)")
+    tools_appium = tools_sub.add_parser("appium", help="Observe a registered synthetic lab UI workflow with Appium")
+    tools_appium.add_argument("--config", required=True, type=Path)
+    tools_appium.add_argument("--url", default="http://127.0.0.1:4723", help="Local loopback Appium origin")
+
     catalog = commands.add_parser("catalog", help="Import pinned official standards snapshot")
     catalog_sub = catalog.add_subparsers(dest="catalog_command", required=True)
     sync = catalog_sub.add_parser("sync")
@@ -155,6 +173,11 @@ def _parser() -> argparse.ArgumentParser:
     mcp_sub = mcp.add_subparsers(dest="mcp_command", required=True)
     mcp_serve = mcp_sub.add_parser("serve")
     mcp_serve.add_argument("--config", type=Path, help="Bind one authorized scope at server startup")
+    mcp_serve.add_argument("--mobsf-url", help="Explicit private MobSF origin with port")
+    mcp_serve.add_argument("--mobsf-key-env", help="Environment variable containing the MobSF API key")
+    mcp_serve.add_argument("--allow-mobsf-upload", action="store_true", help="Permit Claude/MCP to upload the selected APK")
+    mcp_serve.add_argument("--allow-private-http", action="store_true", help="Allow HTTP to a non-loopback private IP")
+    mcp_serve.add_argument("--appium-url", default="http://127.0.0.1:4723", help="Startup-bound loopback Appium origin")
 
     dashboard = commands.add_parser("dashboard", help="Serve a read-only local run dashboard")
     dashboard.add_argument("--config", required=True, type=Path)
@@ -299,6 +322,62 @@ def main(argv: list[str] | None = None) -> int:
                 )
             _emit(imported.to_dict())
             return 0
+        if args.command == "tools":
+            if args.tools_command == "status":
+                from .doctor import diagnose
+                from .config import load_config
+                diagnosis = diagnose()
+                scope = load_config(args.config, require_artifact=False) if args.config else None
+                _emit({
+                    "schema_version": 1,
+                    "validation_kind": "CAPABILITY_DISCOVERY",
+                    "security_verdict": None,
+                    "scope": scope.as_public_dict() if scope else None,
+                    "integrations": {
+                        "mobsf": {"mode": "SCOPED_PRIVATE_APK_SCAN", "service_checked": False,
+                                  "command": "tools mobsf", "result_kind": "IMPORT"},
+                        "frida": {"mode": "SYNTHETIC_LAB_OBSERVATION",
+                                  "cli_detected": diagnosis["tools"]["frida"]["available"],
+                                  "live_hook_validated": False, "command": "tools frida",
+                                  "result_kind": "INSTRUMENTATION_OBSERVATION"},
+                        "appium": {"mode": "SYNTHETIC_LAB_UI_OBSERVATION",
+                                   "cli_detected": diagnosis["tools"]["appium"]["available"],
+                                   "server_checked": False, "command": "tools appium",
+                                   "result_kind": "UI_OBSERVATION"},
+                    },
+                    "note": "Availability and scanner observations do not establish a security verdict",
+                })
+                return 0
+            if args.tools_command == "mobsf":
+                from .config import load_config
+                from .mobsf_adapter import MobSFConnection, scan_scoped_apk
+                connection = MobSFConnection(
+                    base_url=args.url, api_key_env=args.key_env,
+                    allow_upload=args.allow_upload,
+                    allow_private_http=args.allow_private_http,
+                )
+                _emit(scan_scoped_apk(load_config(args.config), connection).to_dict())
+                return 0
+            if args.tools_command == "frida":
+                from .config import load_config
+                from .frida_adapter import observe_synthetic_log
+                from .tool_observations import save_frida_observation
+                if not 5 <= args.seconds <= 30:
+                    raise ValueError("--seconds must be between 5 and 30")
+                config = load_config(args.config)
+                observation = observe_synthetic_log(config, args.workflow,
+                                                    seconds=args.seconds)
+                path = save_frida_observation(config, observation)
+                sanitized = observation.to_dict()
+                sanitized.pop("cleanup_error", None)
+                _emit({"observation": sanitized, "observation_path": str(path)})
+                return 0 if observation.status == "OBSERVED" else 2
+            if args.tools_command == "appium":
+                from .config import load_config
+                from .appium_lab import observe_synthetic_ui
+                observation = observe_synthetic_ui(load_config(args.config), server_url=args.url)
+                _emit(observation.to_dict())
+                return 0 if observation.status == "OBSERVED" else 2
         if args.command == "catalog":
             if args.catalog_command == "applicability":
                 from .applicability import plan_lab_applicability
@@ -429,7 +508,17 @@ def main(argv: list[str] | None = None) -> int:
             return 0 if result["status"] == "COMPLETED" else 2
         if args.command == "mcp":
             from .mcp_server import serve_stdio
-            serve_stdio(args.config)
+            if bool(args.mobsf_url) != bool(args.mobsf_key_env):
+                raise ValueError("--mobsf-url and --mobsf-key-env must be supplied together")
+            if args.allow_mobsf_upload and (not args.config or not args.mobsf_url):
+                raise ValueError("MobSF upload requires --config, --mobsf-url and --mobsf-key-env")
+            connection = None
+            if args.mobsf_url:
+                from .mobsf_adapter import MobSFConnection
+                connection = MobSFConnection(args.mobsf_url, args.mobsf_key_env,
+                                             allow_upload=args.allow_mobsf_upload,
+                                             allow_private_http=args.allow_private_http)
+            serve_stdio(args.config, mobsf_connection=connection, appium_url=args.appium_url)
             return 0
         if args.command == "dashboard":
             from .config import load_config
