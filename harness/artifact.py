@@ -59,6 +59,35 @@ def _run(args: list[str], *, timeout: int = 30) -> str:
     return result.stdout + result.stderr
 
 
+_SIGNER_CERT_SHA256 = re.compile(
+    r"Signer (?:#\d+|\(minSdkVersion=[^\r\n]+, maxSdkVersion=\d+\)) "
+    r"certificate SHA-256 digest: ([0-9a-fA-F]{64})"
+)
+
+
+def _signer_certificate_sha256(signature_output: str) -> str:
+    """Read one unambiguous app signer digest from successful apksigner output.
+
+    apksigner can name a rotated-key signer by its min/max SDK range instead
+    of ``#1``. A single identity cannot represent multiple different signer
+    certificates, so such APKs need an explicit lineage-aware adapter.
+    """
+    digests: set[str] = set()
+    for line in signature_output.splitlines():
+        line = line.strip()
+        if not line.startswith("Signer ") or "certificate SHA-256 digest:" not in line:
+            continue
+        match = _SIGNER_CERT_SHA256.fullmatch(line)
+        if not match:
+            raise ArtifactError("apksigner returned a malformed signer certificate digest")
+        digests.add(match.group(1).lower())
+    if not digests:
+        raise ArtifactError("apksigner verified the APK but returned no signer certificate digest")
+    if len(digests) != 1:
+        raise ArtifactError("APK has multiple signer certificate digests; signing lineage needs explicit review")
+    return next(iter(digests))
+
+
 @dataclass(frozen=True)
 class ArtifactIdentity:
     path: str
@@ -117,9 +146,7 @@ def inspect_apk(path: str | Path) -> ArtifactIdentity:
     min_sdk = re.search(r"^sdkVersion:'([^']+)'", badging, re.M)
     target_sdk = re.search(r"^targetSdkVersion:'([^']+)'", badging, re.M)
     signature = _run([str(signer), "verify", "--print-certs", str(apk)])
-    cert = re.search(r"Signer #\d+ certificate SHA-256 digest: ([0-9a-fA-F]+)", signature)
-    if not cert:
-        raise ArtifactError("apksigner verified the APK but returned no signer certificate digest")
+    signer_sha256 = _signer_certificate_sha256(signature)
     final_sha256 = sha256_file(apk)
     if final_sha256 != initial_sha256:
         raise ArtifactError("APK bytes changed during identity and signature inspection")
@@ -131,7 +158,7 @@ def inspect_apk(path: str | Path) -> ArtifactIdentity:
         version_name=pkg.group(3),
         min_sdk=min_sdk.group(1) if min_sdk else None,
         target_sdk=target_sdk.group(1) if target_sdk else None,
-        signer_sha256=cert.group(1).lower(),
+        signer_sha256=signer_sha256,
         signature_verified=True,
         aapt2_version=_run([str(aapt), "version"]).strip().splitlines()[0],
         apksigner_version=_run([str(signer), "version"]).strip().splitlines()[0],

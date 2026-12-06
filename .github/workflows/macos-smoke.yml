@@ -63,6 +63,8 @@ jobs:
           cd "$build_root"
           mobile-harness lab-build --sdk-root "$ANDROID_SDK_ROOT" --output-dir "$build_root/log"
           mobile-harness platform-build --sdk-root "$ANDROID_SDK_ROOT" --output-dir "$build_root/platform"
+          signer_bin="$(python -c 'from harness.artifact import sdk_tool; print(sdk_tool("apksigner"))')"
+          "$signer_bin" verify --print-certs "$build_root/log/harness-lab.apk"
           mobile-harness artifact inspect --path "$build_root/log/harness-lab.apk"
           mobile-harness artifact inspect --path "$build_root/platform/provider-lab.apk"
           mobile-harness artifact inspect --path "$build_root/platform/helper-probe.apk"
