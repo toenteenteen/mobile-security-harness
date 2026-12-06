@@ -156,8 +156,10 @@ The Windows-hosted Android emulator run and the earlier 137-test suites (one ski
 on Windows and hosted [Apple Silicon](https://github.com/toenteenteen/mobile-security-harness/actions/runs/47616590651)
 and [Intel](https://github.com/toenteenteen/mobile-security-harness/actions/runs/47616592607)
 are documented in [validation](VALIDATION.md). The expanded 159-test suite
-(one skipped) passed locally on Windows; that expanded suite has not yet run
-on hosted macOS. There has been no local Mac
+(one skipped) passed locally on Windows and on hosted
+[Apple Silicon](https://github.com/toenteenteen/mobile-security-harness/actions/runs/47628694185)
+and [Intel](https://github.com/toenteenteen/mobile-security-harness/actions/runs/47628696140)
+at commit `75f91a6`. There has been no local Mac
 emulator execution yet.
 Appium's optional UI transport was tested on Windows only. The Frida live
 hook was blocked on the Windows-hosted emulator and remains unvalidated on
