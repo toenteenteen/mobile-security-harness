@@ -25,11 +25,22 @@ class SignerCertificateTests(unittest.TestCase):
         )
         self.assertEqual(_signer_certificate_sha256(output), digest)
 
+    def test_scheme_labeled_signer_from_macos_apksigner(self) -> None:
+        digest = "8" * 64
+        output = (
+            "V3.0 Signer: certificate DN: CN=Harness Lab, O=Local Test, C=US\n"
+            f"V3.0 Signer: certificate SHA-256 digest: {digest}\n"
+            f"V2.0 Signer: certificate SHA-256 digest: {digest}\n"
+        )
+        self.assertEqual(_signer_certificate_sha256(output), digest)
+
     def test_malformed_or_missing_signer_digest_is_rejected(self) -> None:
         valid = f"Signer #1 certificate SHA-256 digest: {'c' * 64}\n"
         malformed = f"Signer #2 certificate SHA-256 digest: {'d' * 63}\n"
         with self.assertRaises(ArtifactError):
             _signer_certificate_sha256(valid + malformed)
+        with self.assertRaises(ArtifactError):
+            _signer_certificate_sha256(valid + "V3.0 Signer: certificate SHA-256 digest " + "d" * 64)
         with self.assertRaises(ArtifactError):
             _signer_certificate_sha256("Source Stamp Signer certificate SHA-256 digest: " + "e" * 64)
 

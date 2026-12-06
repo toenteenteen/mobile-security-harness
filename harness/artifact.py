@@ -60,7 +60,8 @@ def _run(args: list[str], *, timeout: int = 30) -> str:
 
 
 _SIGNER_CERT_SHA256 = re.compile(
-    r"Signer (?:#\d+|\(minSdkVersion=[^\r\n]+, maxSdkVersion=\d+\)) "
+    r"(?:Signer (?:#\d+|\(minSdkVersion=[^\r\n]+, maxSdkVersion=\d+\)) "
+    r"|V\d+(?:\.\d+)? Signer: )"
     r"certificate SHA-256 digest: ([0-9a-fA-F]{64})"
 )
 
@@ -68,14 +69,15 @@ _SIGNER_CERT_SHA256 = re.compile(
 def _signer_certificate_sha256(signature_output: str) -> str:
     """Read one unambiguous app signer digest from successful apksigner output.
 
-    apksigner can name a rotated-key signer by its min/max SDK range instead
-    of ``#1``. A single identity cannot represent multiple different signer
-    certificates, so such APKs need an explicit lineage-aware adapter.
+    apksigner can name a signer by its signature scheme or min/max SDK range
+    instead of ``#1``. A single identity cannot represent multiple different
+    signer certificates, so such APKs need an explicit lineage-aware adapter.
     """
     digests: set[str] = set()
     for line in signature_output.splitlines():
         line = line.strip()
-        if not line.startswith("Signer ") or "certificate SHA-256 digest:" not in line:
+        if ("certificate SHA-256 digest" not in line or
+                not re.match(r"^(?:Signer |V\d+(?:\.\d+)? Signer:)", line)):
             continue
         match = _SIGNER_CERT_SHA256.fullmatch(line)
         if not match:
