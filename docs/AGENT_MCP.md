@@ -1,0 +1,60 @@
+# Agent and MCP integration
+
+The planner uses a bounded `observe → propose typed tool call → validate → execute → inspect result` loop. It does not issue PASS or FAIL itself. Only registered test evaluators can produce narrow security verdicts from evidence. The deterministic replay provider runs without model credentials and stores a checkpoint after each step. A registered offline lab run produces clearly labeled `FIXTURE` outcomes.
+
+## Try deterministic mode
+
+From the project root on Windows:
+
+```powershell
+python -B -m harness explore --replay-plan configs/agent-replay.example.json --budget-steps 10
+```
+
+The supplied example queries the pinned catalog and finishes. For a fixture evaluator action, a replay proposal can contain:
+
+```json
+[
+  {"tool":"run_registered_tests","arguments":{"mode":"offline_fixture"},"rationale":"Run the synthetic controls"},
+  {"tool":"finish","arguments":{}}
+]
+```
+
+`run_agent` enforces step, elapsed time, reported token, and reported cost budgets, plus cancellation and repeated action detection. Checkpoints contain selected typed arguments, short rationale, tool output, usage, and status. They are local data files, not tamper-proof audit logs. The provider's private reasoning is neither requested nor stored. If a provider does not report tokens or cost, those quantities remain unmeasured; the step and time limits still apply.
+
+For live UI observation, bind a reviewed scope with `--config` and use `--observe-live` only after the selected package is installed and foreground. The UI tools verify the selected APK and installed package, acquire a device lease, confirm foreground package, and restrict nodes and postconditions to the target package. A changed UI state, ambiguous foreground, unrelated overlay, missing postcondition, or unresolved identity blocks the action. This path currently uses ADB UIAutomator hierarchy; Appium, OCR/vision, iOS, and generic target activity discovery remain separate work.
+
+## Standalone HTTP planner contract
+
+`HTTPJSONProvider` is optional and text only. It posts a bounded JSON object with `instruction`, `observation`, `history`, and `allowed_tools` to an explicitly supplied HTTPS endpoint. The endpoint should return one JSON object such as:
+
+```json
+{"tool":"catalog_query","arguments":{"query":"MASVS-STORAGE-1"},"rationale":"inspect obligation","usage":{"tokens":128,"cost":0.001}}
+```
+
+No endpoint or model is hardcoded. The bearer token is read from an operator-named environment variable. External transfer requires `--allow-external-transfer`; target UI data, including data retained in history, also requires `--allow-target-ui-transfer`. UI redaction is best effort and cannot prove that every secret is removed. Invalid JSON, unregistered tools, extra arguments, or exhausted budgets cannot dispatch an action.
+
+## Local MCP server
+
+Run directly to test the protocol:
+
+```powershell
+python -B -m harness mcp serve
+python -B -m harness mcp serve --config configs/lab.example.json
+```
+
+The server exposes `capabilities`, `scope_validate`, `catalog_query`, `artifact_inventory`, `ui_observe`, `ui_action`, `workflow_replay`, `run_registered_tests`, `evidence_summary`, and `compare_runs`. Scope is bound at server startup. Tool arguments cannot choose a new config, package, device, host file, shell command, or arbitrary URL. The registered live suite is limited to the synthetic lab app and never installs automatically through MCP. Evidence summary returns metadata, not raw restricted evidence.
+
+The stdio adapter implements the [MCP 2025-11-25 initialize and tools protocol](https://modelcontextprotocol.io/specification/2025-11-25/basic/lifecycle) over [newline-delimited UTF-8 JSON-RPC](https://modelcontextprotocol.io/specification/2025-11-25/basic/transports). It returns a method-not-found response to a modern `server/discover` probe so a client that supports the legacy handshake can fall back. Independent validation used the installed official Python MCP SDK 1.28.0 as a client: initialize, list 10 tools, and call `catalog_query` all succeeded. The current Codex CLI reports `codex-cli 0.169.0`; its `codex mcp add --help` accepts `codex mcp add <NAME> -- <COMMAND>...`.
+
+To register a local server with Codex after the project environment is prepared, run a command like:
+
+```powershell
+codex mcp add mobile_harness -- F:\Agents\mobile-security-harness\.venv\Scripts\python.exe -B -m harness mcp serve --config F:\Agents\mobile-security-harness\configs\lab.example.json
+codex mcp list
+```
+
+This registration changes the user's Codex configuration, so it is an operator setup step. An equivalent project-scoped `.codex/config.toml` entry uses `[mcp_servers.mobile_harness]` with `command`, `args`, and `cwd` per the [Codex MCP configuration reference](https://learn.chatgpt.com/docs/extend/mcp?surface=cli). The example scope must first be completed with an authorized APK, device serial, and authorization record. Codex account access does not provide a standalone model API credential.
+
+## Validation level
+
+`ReplayProvider`, typed dispatch, schema rejection, prompt injection rejection, fixture evaluator calling, checkpointing, and the stdio MCP handshake are fixture or local contract validated. The agent CLI also completed a real emulator workflow using `python -B -m harness explore --config configs/lab.example.json --replay-plan configs/agent-live-lab.example.json --budget-steps 4`: checkpoint `40c90998-7651-4442-a0b1-c05c1b450b97` records `LIVE_DEVICE`, `EMULATOR`, installed identity verified, one successful UI tap, and a completed workflow postcondition. This is synthetic lab app UI evidence, with no security verdict from the agent. No physical device, target app, external model, or Codex-hosted tool action has been validated by this module in the current environment.

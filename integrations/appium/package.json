@@ -1,0 +1,8 @@
+{
+  "name": "mobile-security-harness-local-appium",
+  "private": true,
+  "version": "0.0.0",
+  "dependencies": {
+    "appium": "4.0.2"
+  }
+}

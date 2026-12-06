@@ -1,0 +1,10 @@
+{
+  "scope_id": "source-controlled-synthetic-lab",
+  "artifact_sha256": "56aa17f2f0a11c7099f9616f5e017a62a1893042a86dad410e78ae1e6e035915",
+  "review_reference": "source-controlled lab manifest expectation v1",
+  "expectations": {
+    "debuggable": false,
+    "allowBackup": false,
+    "usesCleartextTraffic": false
+  }
+}

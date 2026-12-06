@@ -1,0 +1,32 @@
+{
+  "schema_version": 1,
+  "workflows": [
+    {
+      "name": "secure_provider_control",
+      "package_id": "com.example.harnessprobe",
+      "role": "ordinary_uid_helper",
+      "max_steps": 3,
+      "steps": [
+        {"action": "tap", "selector": {"resource_id": "com.example.harnessprobe:id/secure_button"}, "postcondition": "SECURE_DONE", "timeout_seconds": 8}
+      ]
+    },
+    {
+      "name": "insecure_provider_case",
+      "package_id": "com.example.harnessprobe",
+      "role": "ordinary_uid_helper",
+      "max_steps": 3,
+      "steps": [
+        {"action": "tap", "selector": {"resource_id": "com.example.harnessprobe:id/insecure_button"}, "postcondition": "INSECURE_DONE", "timeout_seconds": 8}
+      ]
+    },
+    {
+      "name": "blocked_provider_capture",
+      "package_id": "com.example.harnessprobe",
+      "role": "ordinary_uid_helper",
+      "max_steps": 3,
+      "steps": [
+        {"action": "tap", "selector": {"resource_id": "com.example.harnessprobe:id/secure_button"}, "postcondition": "SECURE_DONE", "timeout_seconds": 8}
+      ]
+    }
+  ]
+}

@@ -1,0 +1,16 @@
+{
+  "scope_id": "source-controlled-platform-lab",
+  "authorization": "Operator-selected synthetic provider and ordinary-UID helper on the explicit test emulator",
+  "artifact_path": "../lab/platform/artifacts/provider-lab.apk",
+  "package_id": "com.example.harnessplatform",
+  "build_variant": "LAB",
+  "device_serial": "env:HARNESS_DEVICE_SERIAL",
+  "allowed_packages": ["com.example.harnessplatform", "com.example.harnessprobe"],
+  "allowed_hosts": [],
+  "workflow_path": "../workflows/platform-lab.json",
+  "evidence_root": "env:HARNESS_EVIDENCE_ROOT",
+  "helper_artifact_path": "../lab/platform/artifacts/helper-probe.apk",
+  "helper_package_id": "com.example.harnessprobe",
+  "helper_activity": ".MainActivity",
+  "provider_authority": "com.example.harnessplatform.provider"
+}

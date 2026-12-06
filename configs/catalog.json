@@ -1,0 +1,36 @@
+{
+  "source": {
+    "kind": "owasp_masvs_cyclonedx",
+    "tag": "v2.1.0",
+    "tag_object": "1de2913fe799137ac4695eabaae633da693070cd",
+    "commit": "8e133d09f4140518ed04cc254b18be9ff4990ffc",
+    "asset_url": "https://github.com/OWASP/masvs/releases/download/v2.1.0/OWASP_MASVS.cdx.json",
+    "snapshot": "catalog/snapshots/OWASP_MASVS_v2.1.0.cdx.json",
+    "sha256": "abedfcdf6cbd38ffa30a2ae6fc9f98ad7cddff59f0ad35932117559a2a27e0ae",
+    "retrieved_at": "2026-12-05T15:31:51Z"
+  },
+  "additional_sources": [
+    {
+      "kind": "owasp_maswe_yaml",
+      "tag": "v1.0.0",
+      "commit": "308b82b4bbe29166934fb5a621b40471cfea61db",
+      "tree_sha": "d27f36dc07b669261e5ca7ef7b555c7c448fb2a6",
+      "asset_url": "https://github.com/OWASP/maswe/releases/download/v1.0.0/OWASP_MASWE.yaml",
+      "source_snapshot": "catalog/snapshots/OWASP_MASWE_v1.0.0.yaml",
+      "source_sha256": "55288b0ff60003691a877a693f28f07455a5352d5c0f9163b434b5a9e4b563d7",
+      "snapshot": "catalog/snapshots/OWASP_MASWE_v1.0.0.normalized.json",
+      "sha256": "702d6be7530811968d5ae404d08f6269f6bdff3cfea212094d0f6bbc50904e47",
+      "retrieved_at": "2026-12-05"
+    },
+    {
+      "kind": "owasp_mastg_metadata",
+      "tag": "v2.0.0",
+      "commit": "990472dbcffe126f5556045d60270c4ffdfdde72",
+      "tree_sha": "ed5ddbfd4d50ee95c693fc7588792a20c3286819",
+      "archive_sha256": "63afcd62310c8cb62b29877753f6fe977619d9a9bf55a802b1983e3b568609a0",
+      "snapshot": "catalog/snapshots/OWASP_MASTG_v2.0.0.metadata.json",
+      "sha256": "9a03915d99edbc8781639180bf644a7a27bae8cf92965cee979b5842176c74c7",
+      "retrieved_at": "2026-12-05"
+    }
+  ]
+}

@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Harness Probe Lab</string>
+    <item name="secure_button" type="id" />
+    <item name="insecure_button" type="id" />
+    <item name="status_text" type="id" />
+    <item name="attempt_text" type="id" />
+</resources>

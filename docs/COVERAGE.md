@@ -1,0 +1,29 @@
+# Coverage and assessment status
+
+`harness.coverage` uses a versioned assessment plan with dimensions `ARTIFACT`, `DEVICE`, `WORKFLOW`, `ENDPOINT`, and `MANUAL`. An artifact unit cannot be multiplied across device or workflow values. The lab plan has three workflow units: secure control, insecure case, and intentionally disabled capture. These are organization-owned `ORG-LAB-LOG-001` units, **not official MASTG IDs**.
+
+Verified execution coverage is `(validated PASS + validated FAIL) / required applicable execution units`. Passing coverage is reported separately. An observed failure adds knowledge but fails the release gate. BLOCKED, ERROR, CANCELLED, INCONCLUSIVE, and NOT_RUN remain open. A later PASS does not automatically close a historical FAIL. JUnit emits errors for blocked/inconclusive work and a separate failing gate case, so a CI runner cannot treat skipped checks as approval.
+
+The catalog imports MASVS v2.1.0, MASWE v1.0.0, and MASTG v2.0.0 references. The current local test is **not mapped into a complete MASVS applicability assessment**. The separate [versioned lab applicability plan](../configs/lab-applicability.example.json) proposes two partial topic links for a synthetic logging question: `MASWE-0005` and `MASVS-STORAGE-2`. It does not claim equivalence to an official MASTG test. There is no selected app profile, complete feature inventory, architecture review, backend evidence, or compliance signoff. An imported control or a local flag check cannot receive a broad control PASS. BOT/Bank of Thailand is disabled and unverified.
+
+`static inspect` issues narrow artifact-level PASS/FAIL/INCONCLUSIVE for configured compiled-manifest flags. `static run` now stores those three checks as managed evidence and frozen `ARTIFACT` execution units, each counted once per APK. Its report is separate from the lab workflow plan, so the two denominators are not combined or multiplied across devices. A three-flag static gate that is ready applies only to `THREE_COMPILED_MANIFEST_FLAGS_ONLY`; it is not a MASVS control verdict or production release signoff.
+
+The ordinary-UID provider lab freezes a **separate** three-unit workflow plan under `SYNTHETIC_PROVIDER_LAB_ONLY`. Emulator run `ad904ef6-c8a5-4376-b91b-f6b674ecbf59` has secure PASS, insecure FAIL, and deliberate missing-capture BLOCKED/INCONCLUSIVE: **2/3 verified outcomes**, one passing and one failing. The provider/helper are separately signed APKs with distinct observed app UIDs; the IPC caller is the helper app, not the ADB shell. Rebuilt reporting revalidated installed identity plus managed trace/screenshot evidence without changing those outcomes. This denominator is never combined with log-lab or artifact-level counts. `masvs_control_verdict` is null and compliance signoff is `NOT_ASSESSED`.
+
+In the checkpoint/resume run `8448e001-c7dd-4d95-8ec8-619db3d22ccd`, secure PASS was recorded before cancellation; resume ran only pending insecure, which returned FAIL. Both remain report-time VERIFIED. The third frozen unit was **NOT_RUN**, so this separate plan still has 2/3 verified outcomes and a non-ready gate. This run does not replace the blocked-case result from the earlier three-case run.
+
+MobSF imports are candidate findings with `validation_kind: IMPORT` and `verdict: null`. Empty or partially parsed sections cannot produce PASS. Scanner candidates have no assessment unit, managed observation, or coverage numerator until independently validated and registered.
+
+The Frida adapter is an optional synthetic log observation and returns no security verdict or coverage unit. Four fixture tests passed, but two live attach attempts failed before hook readiness; no hook event was validated.
+
+`NOT_APPLICABLE` requires a rationale and review fields at the data-contract level. There is not yet an authenticated review workflow; users must not treat a populated name/flag as verified regulatory or applicability approval. Unknown applicability remains open.
+
+## Versioned synthetic lab applicability
+
+The CLI `catalog applicability --details-file PATH` writes the complete obligation list and prints a concise summary.
+
+`harness.applicability.plan_lab_applicability("configs/lab-applicability.example.json", "configs/catalog.json")` is a read-only planning API. It pins the three catalog snapshot versions, commits and hashes; declares one lab logging feature, one question, three registered `ORG-LAB-LOG-001` workflow cases, two hash-checked source-context files, and one required managed-logcat evidence specification. It does not open an APK, device, run result, or evidence store. A source-context hash verifies local file identity, not runtime behavior; the runtime evidence specification has no attached evidence ID.
+
+The example enumerates **all 394 imported control, weakness, and test obligations**: two have explicit, unverified partial-topic proposals; 392 are unmapped. All 394 remain `UNKNOWN` for applicability and `NOT_ASSESSED` for assessment. The eight MASVS categories and four MASTG profile definitions are listed separately as reference entries. This planning view does not change the three workflow execution units or the coverage numerator and denominator above. It does not close an observed failure.
+
+Review labels (`UNREVIEWED`, `PROPOSED`, `ACCEPTED`, `REJECTED`) in the JSON are declarations only. There is no authenticated review-verification path, so even an `ACCEPTED` label cannot make an obligation applicable, not applicable, assessed, or compliant. The loader rejects attempts to add a `NOT_APPLICABLE` field or assert test equivalence through this plan. The feature inventory is explicitly incomplete. A real target requires a separate reviewed feature/threat-model inventory, scoped evidence, registered tests, and a new versioned plan before any applicability decision.

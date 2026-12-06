@@ -1,0 +1,12 @@
+{
+  "scope_id": "source-controlled-synthetic-lab",
+  "authorization": "Operator-selected synthetic lab app on the explicit test emulator",
+  "artifact_path": "../lab/artifacts/harness-lab.apk",
+  "package_id": "com.example.harnesslab",
+  "build_variant": "LAB",
+  "device_serial": "env:HARNESS_DEVICE_SERIAL",
+  "allowed_packages": ["com.example.harnesslab"],
+  "allowed_hosts": [],
+  "workflow_path": "../workflows/lab.json",
+  "evidence_root": "env:HARNESS_EVIDENCE_ROOT"
+}

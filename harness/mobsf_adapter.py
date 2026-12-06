@@ -1,0 +1,488 @@
+"""Bounded MobSF Android report import and private REST scan client.
+
+Scanner output is untrusted candidate data, never an assessment verdict.
+The supported report shape is MobSF v4.6.9 ``report_json``; other fields are
+retained as explicit unsupported section names, not silently interpreted.
+"""
+
+from __future__ import annotations
+
+from dataclasses import asdict, dataclass
+from datetime import datetime, timezone
+import hashlib
+import ipaddress
+import json
+import os
+from pathlib import Path
+import re
+import secrets
+from typing import Any
+from urllib.error import HTTPError, URLError
+from urllib.parse import urlencode, urlsplit
+from urllib.request import HTTPRedirectHandler, ProxyHandler, Request, build_opener
+
+
+MAX_REPORT_BYTES = 16 * 1024 * 1024
+MAX_APK_BYTES = 64 * 1024 * 1024
+MAX_CANDIDATES = 5000
+MAX_TOP_LEVEL_KEYS = 256
+_RULE = re.compile(r"[A-Za-z0-9_.:/-]{1,120}\Z")
+_HEX_MD5 = re.compile(r"[0-9a-f]{32}\Z")
+_HEX_SHA256 = re.compile(r"[0-9a-f]{64}\Z")
+_PACKAGE = re.compile(r"[A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z_][A-Za-z0-9_]*)+\Z")
+_SEVERITY = frozenset({"high", "warning", "info", "secure", "good", "suppressed"})
+_RFC1918 = tuple(ipaddress.ip_network(net) for net in (
+    "10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "fc00::/7"))
+
+# Identity/metadata keys are understood but do not constitute test coverage.
+_METADATA = frozenset({
+    "version", "title", "file_name", "app_name", "app_type", "size",
+    "md5", "sha1", "sha256", "package_name", "main_activity",
+    "target_sdk", "max_sdk", "min_sdk", "version_name", "version_code",
+    "timestamp", "base_url", "dwd_dir", "host_os", "icon_path",
+})
+_PARSED = frozenset({"manifest_analysis", "code_analysis", "permissions",
+                    "network_security", "binary_analysis"})
+_NATIVE_CHECKS = ("nx", "pie", "stack_canary", "relocation_readonly",
+                  "rpath", "runpath", "fortify", "symbol")
+_NATIVE_STATUS_KEYS = {"nx": "is_nx", "pie": "is_pie",
+                       "stack_canary": "has_canary", "relocation_readonly": "relro",
+                       "rpath": "rpath", "runpath": "runpath",
+                       "fortify": "is_fortified", "symbol": "is_stripped"}
+
+
+class MobSFError(ValueError):
+    """Unsafe input, unavailable service, or unsupported report contract."""
+
+
+@dataclass(frozen=True)
+class ScannerCandidate:
+    section: str
+    rule_id: str
+    severity: str
+    record_sha256: str
+
+
+@dataclass(frozen=True)
+class MobSFImport:
+    validation_kind: str
+    verdict: None
+    source: str
+    imported_at_utc: str
+    report_sha256: str
+    report_size: int
+    artifact_sha256: str
+    artifact_md5: str
+    artifact_size: int
+    reported_version: str | None
+    contract_status: str
+    reported_package: str | None
+    identity_status: str
+    section_counts: dict[str, int]
+    scanner_candidates: tuple[ScannerCandidate, ...]
+    unsupported_sections: tuple[str, ...]
+    unparsed_sections: tuple[dict[str, str], ...]
+
+    def to_dict(self) -> dict[str, Any]:
+        return asdict(self)
+
+
+@dataclass(frozen=True)
+class MobSFConnection:
+    base_url: str
+    api_key_env: str
+    allow_upload: bool = False
+    allow_private_http: bool = False
+    timeout_seconds: float = 30.0
+    max_report_bytes: int = MAX_REPORT_BYTES
+    max_apk_bytes: int = MAX_APK_BYTES
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.base_url, str) or not isinstance(self.api_key_env, str):
+            raise MobSFError("MobSF origin and API key variable must be strings")
+        try:
+            parsed = urlsplit(self.base_url)
+            port = parsed.port
+        except ValueError as exc:
+            raise MobSFError("MobSF base_url is malformed") from exc
+        if (parsed.scheme not in {"http", "https"} or not parsed.hostname
+                or parsed.path not in {"", "/"} or parsed.query or parsed.fragment
+                or parsed.username or parsed.password or port is None or port == 0):
+            raise MobSFError("MobSF base_url must be an explicit private origin with port")
+        host = parsed.hostname.lower()
+        try:
+            address = ipaddress.ip_address(host)
+        except ValueError as exc:
+            raise MobSFError("MobSF host must be a loopback or private IP literal") from exc
+        loopback = address.is_loopback
+        if not loopback and not any(address in net for net in _RFC1918):
+            raise MobSFError("MobSF host is outside the private network allowlist")
+        if not loopback and parsed.scheme != "https" and not self.allow_private_http:
+            raise MobSFError("private-network HTTP needs explicit allow_private_http")
+        if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]{0,127}", self.api_key_env):
+            raise MobSFError("api_key_env must name one environment variable")
+        if not isinstance(self.timeout_seconds, (int, float)) or not (
+            0.1 <= self.timeout_seconds <= 300
+        ):
+            raise MobSFError("timeout_seconds must be between 0.1 and 300")
+        if not isinstance(self.max_report_bytes, int) or not (
+            1024 <= self.max_report_bytes <= MAX_REPORT_BYTES
+        ):
+            raise MobSFError("max_report_bytes exceeds the supported bound")
+        if not isinstance(self.max_apk_bytes, int) or not (
+            1024 <= self.max_apk_bytes <= MAX_APK_BYTES
+        ):
+            raise MobSFError("max_apk_bytes exceeds the supported bound")
+
+
+def _is_link(path: Path) -> bool:
+    return path.is_symlink() or getattr(path, "is_junction", lambda: False)()
+
+
+def _read_confined(path: str | Path, root: str | Path, limit: int, suffix: str) -> bytes:
+    root_path = Path(root)
+    if _is_link(root_path):
+        raise MobSFError("allowed root must not be a symlink or junction")
+    try:
+        base = root_path.resolve(strict=True)
+        requested = Path(path)
+        if not requested.is_absolute():
+            # Accept both a path written from the current working directory
+            # and one written relative to the declared allowed root.
+            from_cwd = Path.cwd() / requested
+            requested = (from_cwd if from_cwd.exists()
+                         and from_cwd.resolve(strict=False).is_relative_to(base)
+                         else base / requested)
+        if ".." in requested.parts:
+            raise MobSFError("path traversal is not allowed")
+        resolved = requested.resolve(strict=True)
+        relative = requested.relative_to(base)
+        if not resolved.is_relative_to(base):
+            raise MobSFError("file escapes the allowed root")
+        current = base
+        for component in relative.parts:
+            current = current / component
+            if _is_link(current):
+                raise MobSFError("symlinked or junction input is not allowed")
+        if resolved.suffix.lower() != suffix or not resolved.is_file():
+            raise MobSFError(f"expected a regular {suffix} file")
+        before = resolved.stat()
+        if before.st_size < 1 or before.st_size > limit:
+            raise MobSFError("input is empty or exceeds its size limit")
+        with resolved.open("rb") as stream:
+            content = stream.read(limit + 1)
+        after = resolved.stat()
+    except (OSError, RuntimeError, ValueError) as exc:
+        if isinstance(exc, MobSFError):
+            raise
+        raise MobSFError("input path is missing or outside the allowed root") from exc
+    if len(content) > limit or len(content) != before.st_size or (
+        before.st_size, before.st_mtime_ns, before.st_ino
+    ) != (after.st_size, after.st_mtime_ns, after.st_ino):
+        raise MobSFError("input changed while it was read or exceeds its size limit")
+    return content
+
+
+def _json_object(data: bytes) -> dict[str, Any]:
+    def no_duplicate(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+        result: dict[str, Any] = {}
+        for key, value in pairs:
+            if key in result:
+                raise MobSFError("duplicate JSON object key")
+            result[key] = value
+        return result
+
+    try:
+        value = json.loads(data.decode("utf-8"), object_pairs_hook=no_duplicate,
+                           parse_constant=lambda _value: (_ for _ in ()).throw(
+                               MobSFError("non-finite JSON number")))
+    except (UnicodeError, json.JSONDecodeError, RecursionError) as exc:
+        raise MobSFError("MobSF response is not bounded UTF-8 JSON") from exc
+    if not isinstance(value, dict) or len(value) > MAX_TOP_LEVEL_KEYS:
+        raise MobSFError("MobSF report must be a bounded JSON object")
+    if any(not isinstance(key, str) or len(key) > 120 for key in value):
+        raise MobSFError("MobSF report has an oversized section name")
+    if "error" in value or value.get("report") == "Report not Found":
+        raise MobSFError("MobSF returned an error or an incomplete report")
+    return value
+
+
+def _digest(value: Any) -> str:
+    return hashlib.sha256(json.dumps(value, sort_keys=True, ensure_ascii=True,
+                                     separators=(",", ":")).encode("utf-8")).hexdigest()
+
+
+def _safe_apk_filename(value: Any) -> bool:
+    return (isinstance(value, str) and 5 <= len(value) <= 256
+            and value.lower().endswith(".apk")
+            and not any(char in value for char in "/\\\r\n\x00"))
+
+
+def _import_bytes(report: bytes, apk: bytes, *, source: str,
+                  expected_package: str | None = None) -> MobSFImport:
+    if len(report) > MAX_REPORT_BYTES or len(apk) > MAX_APK_BYTES:
+        raise MobSFError("report or APK exceeds the supported size limit")
+    data = _json_object(report)
+    actual_sha256 = hashlib.sha256(apk).hexdigest()
+    actual_md5 = hashlib.md5(apk, usedforsecurity=False).hexdigest()
+    reported_sha256 = data.get("sha256")
+    reported_md5 = data.get("md5")
+    if reported_sha256 is not None and (not isinstance(reported_sha256, str)
+                                         or not _HEX_SHA256.fullmatch(reported_sha256.lower())
+                                         or reported_sha256.lower() != actual_sha256):
+        raise MobSFError("report SHA-256 does not match the supplied APK")
+    if reported_md5 is not None and (not isinstance(reported_md5, str)
+                                    or not _HEX_MD5.fullmatch(reported_md5.lower())
+                                    or reported_md5.lower() != actual_md5):
+        raise MobSFError("report scan hash does not match the supplied APK")
+    if reported_sha256 is None and reported_md5 is None:
+        raise MobSFError("report has no APK digest for identity comparison")
+    package = data.get("package_name")
+    if package is not None and (not isinstance(package, str) or not _PACKAGE.fullmatch(package)):
+        raise MobSFError("report package_name is invalid")
+    reported_file_name = data.get("file_name")
+    if reported_file_name is not None and not _safe_apk_filename(reported_file_name):
+        raise MobSFError("report file_name is not a supported APK")
+    if expected_package is not None:
+        if not isinstance(expected_package, str) or not _PACKAGE.fullmatch(expected_package):
+            raise MobSFError("expected_package is invalid")
+        if package != expected_package:
+            raise MobSFError("report package_name differs from the configured package")
+    version = data.get("version")
+    unparsed: list[dict[str, str]] = []
+    if version is not None and (not isinstance(version, str)
+                                or not re.fullmatch(r"[A-Za-z0-9_.+-]{1,40}", version)):
+        unparsed.append({"path": "version", "reason": "expected a short version string"})
+        version = None
+    candidates: list[ScannerCandidate] = []
+    counts: dict[str, int] = {}
+
+    manifest = data.get("manifest_analysis")
+    if manifest is not None:
+        findings = manifest.get("manifest_findings") if isinstance(manifest, dict) else None
+        if not isinstance(findings, list):
+            unparsed.append({"path": "manifest_analysis", "reason": "expected manifest_findings list"})
+        else:
+            counts["manifest_analysis"] = len(findings)
+            if len(findings) > MAX_CANDIDATES:
+                unparsed.append({"path": "manifest_analysis", "reason": "candidate limit exceeded"})
+            else:
+                for index, item in enumerate(findings):
+                    if (not isinstance(item, dict) or not isinstance(item.get("rule"), str)
+                            or not _RULE.fullmatch(item["rule"])
+                            or not isinstance(item.get("severity"), str)
+                            or item["severity"].lower() not in _SEVERITY
+                            or not isinstance(item.get("title"), str)
+                            or not isinstance(item.get("description"), str)):
+                        unparsed.append({"path": f"manifest_analysis.manifest_findings[{index}]",
+                                         "reason": "unrecognized finding shape"})
+                        continue
+                    candidates.append(ScannerCandidate("manifest_analysis", item["rule"],
+                                                       item["severity"].lower(), _digest(item)))
+
+    code = data.get("code_analysis")
+    if code is not None:
+        findings = code.get("findings") if isinstance(code, dict) else None
+        if not isinstance(findings, dict):
+            unparsed.append({"path": "code_analysis", "reason": "expected findings object"})
+        else:
+            counts["code_analysis"] = len(findings)
+            if len(findings) > MAX_CANDIDATES:
+                unparsed.append({"path": "code_analysis", "reason": "candidate limit exceeded"})
+            else:
+                for rule, item in findings.items():
+                    metadata = item.get("metadata") if isinstance(item, dict) else None
+                    severity = metadata.get("severity") if isinstance(metadata, dict) else None
+                    if (not isinstance(rule, str) or not _RULE.fullmatch(rule)
+                            or not isinstance(severity, str)
+                            or severity.lower() not in _SEVERITY
+                            or not isinstance(item.get("files"), dict)):
+                        unparsed.append({"path": "code_analysis.findings", "reason": "unrecognized rule entry"})
+                        continue
+                    candidates.append(ScannerCandidate("code_analysis", rule,
+                                                       severity.lower(), _digest(item)))
+
+    permissions = data.get("permissions")
+    if permissions is not None:
+        if isinstance(permissions, dict):
+            counts["permissions"] = len(permissions)
+        else:
+            unparsed.append({"path": "permissions", "reason": "expected permission object"})
+
+    network = data.get("network_security")
+    if network is not None:
+        findings = network.get("network_findings") if isinstance(network, dict) else None
+        if not isinstance(findings, list):
+            unparsed.append({"path": "network_security", "reason": "expected network_findings list"})
+        else:
+            counts["network_security"] = len(findings)
+            if len(findings) > MAX_CANDIDATES:
+                unparsed.append({"path": "network_security", "reason": "candidate limit exceeded"})
+            else:
+                for index, item in enumerate(findings):
+                    severity = item.get("severity") if isinstance(item, dict) else None
+                    scope = item.get("scope") if isinstance(item, dict) else None
+                    if (not isinstance(severity, str) or severity.lower() not in _SEVERITY
+                            or not isinstance(scope, list)
+                            or not all(isinstance(entry, str) for entry in scope)
+                            or not isinstance(item.get("description"), str)):
+                        unparsed.append({"path": f"network_security.network_findings[{index}]",
+                                         "reason": "unrecognized network finding shape"})
+                        continue
+                    digest = _digest(item)
+                    candidates.append(ScannerCandidate("network_security",
+                                                       "mobsf-network-" + digest[:16],
+                                                       severity.lower(), digest))
+
+    native = data.get("binary_analysis")
+    if native is not None:
+        if not isinstance(native, list):
+            unparsed.append({"path": "binary_analysis", "reason": "expected shared-library list"})
+        else:
+            counts["binary_analysis"] = len(native)
+            if len(native) > MAX_CANDIDATES:
+                unparsed.append({"path": "binary_analysis", "reason": "candidate limit exceeded"})
+            else:
+                for index, library in enumerate(native):
+                    if not isinstance(library, dict) or not isinstance(library.get("name"), str):
+                        unparsed.append({"path": f"binary_analysis[{index}]",
+                                         "reason": "missing shared-library name"})
+                        continue
+                    for check in _NATIVE_CHECKS:
+                        detail = library.get(check)
+                        severity = detail.get("severity") if isinstance(detail, dict) else None
+                        if (not isinstance(severity, str) or severity.lower() not in _SEVERITY
+                                or _NATIVE_STATUS_KEYS[check] not in detail):
+                            unparsed.append({"path": f"binary_analysis[{index}].{check}",
+                                             "reason": "unrecognized native check shape"})
+                            continue
+                        digest = _digest({"name": library["name"], "check": check,
+                                          "detail": detail})
+                        candidates.append(ScannerCandidate("binary_analysis", check,
+                                                           severity.lower(), digest))
+
+    if len(candidates) > MAX_CANDIDATES:
+        unparsed.append({"path": "scanner_candidates", "reason": "total candidate limit exceeded"})
+        candidates = candidates[:MAX_CANDIDATES]
+
+    unsupported_set = {key for key in data if key not in _METADATA and key not in _PARSED}
+    if isinstance(manifest, dict):
+        unsupported_set.update(f"manifest_analysis.{key}" for key in manifest
+                               if key != "manifest_findings")
+        if "manifest_findings" in manifest:
+            unsupported_set.add("manifest_analysis.finding_details")
+    if isinstance(code, dict):
+        unsupported_set.update(f"code_analysis.{key}" for key in code
+                               if key != "findings")
+        if "findings" in code:
+            unsupported_set.add("code_analysis.finding_details")
+    if isinstance(permissions, dict):
+        unsupported_set.add("permissions.details")
+    if isinstance(network, dict):
+        unsupported_set.update(f"network_security.{key}" for key in network
+                               if key != "network_findings")
+        if "network_findings" in network:
+            unsupported_set.add("network_security.finding_details")
+    if isinstance(native, list):
+        unsupported_set.add("binary_analysis.library_details")
+    unsupported = tuple(sorted(unsupported_set))
+    status = ("SHA256_AND_MD5_MATCHED" if reported_sha256 and reported_md5 else
+              "SHA256_MATCHED" if reported_sha256 else "MD5_MATCHED_ONLY")
+    return MobSFImport(
+        validation_kind="IMPORT", verdict=None, source=source,
+        imported_at_utc=datetime.now(timezone.utc).isoformat(),
+        report_sha256=hashlib.sha256(report).hexdigest(), report_size=len(report),
+        artifact_sha256=actual_sha256, artifact_md5=actual_md5, artifact_size=len(apk),
+        reported_version=version,
+        contract_status="SOURCE_REVIEWED_V4_6_9" if version == "v4.6.9" else "UNVERIFIED_VERSION",
+        reported_package=package, identity_status=status,
+        section_counts=counts, scanner_candidates=tuple(candidates),
+        unsupported_sections=unsupported, unparsed_sections=tuple(unparsed))
+
+
+def inspect_report_file(report_path: str | Path, artifact_path: str | Path, *,
+                        allowed_report_root: str | Path, allowed_artifact_root: str | Path,
+                        expected_package: str | None = None,
+                        max_report_bytes: int = MAX_REPORT_BYTES,
+                        max_apk_bytes: int = MAX_APK_BYTES) -> MobSFImport:
+    """Import a local report with file confinement and actual APK byte matching."""
+    if not (1024 <= max_report_bytes <= MAX_REPORT_BYTES and
+            1024 <= max_apk_bytes <= MAX_APK_BYTES):
+        raise MobSFError("file limits exceed the supported bound")
+    report = _read_confined(report_path, allowed_report_root, max_report_bytes, ".json")
+    apk = _read_confined(artifact_path, allowed_artifact_root, max_apk_bytes, ".apk")
+    return _import_bytes(report, apk, source="LOCAL_REPORT", expected_package=expected_package)
+
+
+class _NoRedirect(HTTPRedirectHandler):
+    def redirect_request(self, request: Request, fp: Any, code: int,
+                         msg: str, headers: Any, newurl: str) -> None:
+        raise MobSFError("MobSF redirect refused")
+
+
+class MobSFClient:
+    """Upload only to an explicitly approved private MobSF origin."""
+
+    def __init__(self, connection: MobSFConnection):
+        self.connection = connection
+        self._opener = build_opener(ProxyHandler({}), _NoRedirect())
+
+    def _post(self, route: str, body: bytes, content_type: str, *, limit: int) -> bytes:
+        key = os.environ.get(self.connection.api_key_env, "")
+        if not key or len(key) > 256 or "\r" in key or "\n" in key:
+            raise MobSFError("MobSF API key environment variable is missing or invalid")
+        request = Request(
+            self.connection.base_url.rstrip("/") + route,
+            data=body, method="POST",
+            headers={"Authorization": key, "Content-Type": content_type,
+                     "Accept": "application/json"})
+        try:
+            with self._opener.open(request, timeout=self.connection.timeout_seconds) as response:
+                content = response.read(limit + 1)
+                if len(content) > limit:
+                    raise MobSFError("MobSF response exceeds its size limit")
+                return content
+        except MobSFError:
+            raise
+        except HTTPError as exc:
+            raise MobSFError(f"MobSF returned HTTP {exc.code}; report not imported") from exc
+        except (URLError, OSError, TimeoutError) as exc:
+            raise MobSFError("MobSF private service is unavailable or timed out") from exc
+
+    def scan_apk(self, artifact_path: str | Path, *, allowed_artifact_root: str | Path,
+                 expected_package: str | None = None) -> MobSFImport:
+        """Upload, scan, fetch JSON and import; a scan result is never PASS."""
+        if not self.connection.allow_upload:
+            raise MobSFError("MobSF artifact upload is disabled by policy")
+        apk = _read_confined(artifact_path, allowed_artifact_root,
+                             self.connection.max_apk_bytes, ".apk")
+        actual_md5 = hashlib.md5(apk, usedforsecurity=False).hexdigest()
+        boundary = "mobsf-" + secrets.token_hex(16)
+        head = (f"--{boundary}\r\nContent-Disposition: form-data; name=\"file\"; "
+                f"filename=\"target.apk\"\r\nContent-Type: application/vnd.android.package-archive"
+                f"\r\n\r\n").encode("ascii")
+        body = head + apk + f"\r\n--{boundary}--\r\n".encode("ascii")
+        upload = _json_object(self._post("/api/v1/upload", body,
+                                        f"multipart/form-data; boundary={boundary}",
+                                        limit=256 * 1024))
+        scan_hash = upload.get("hash")
+        if not isinstance(scan_hash, str) or scan_hash.lower() != actual_md5:
+            raise MobSFError("MobSF upload hash does not match the supplied APK")
+        scan_hash = scan_hash.lower()
+        if upload.get("scan_type") is not None and upload.get("scan_type") != "apk":
+            raise MobSFError("MobSF upload selected a non-APK analyzer")
+        file_name = upload.get("file_name", "target.apk")
+        if not _safe_apk_filename(file_name):
+            raise MobSFError("MobSF upload returned an unsafe file_name")
+        form = urlencode({"hash": scan_hash, "scan_type": "apk",
+                          "file_name": file_name}).encode("ascii")
+        scan = _json_object(self._post("/api/v1/scan", form,
+                                      "application/x-www-form-urlencoded", limit=256 * 1024))
+        if scan.get("status") == "error" or scan.get("status") == "failed":
+            raise MobSFError("MobSF scan did not complete")
+        report_form = urlencode({"hash": scan_hash}).encode("ascii")
+        report = self._post("/api/v1/report_json", report_form,
+                            "application/x-www-form-urlencoded",
+                            limit=self.connection.max_report_bytes)
+        return _import_bytes(report, apk, source="PRIVATE_REST",
+                             expected_package=expected_package)

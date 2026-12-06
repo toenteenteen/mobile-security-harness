@@ -1,0 +1,434 @@
+"""Command-line entry point. Commands report observed capabilities, not inferred ones."""
+
+from __future__ import annotations
+
+import argparse
+from dataclasses import asdict
+import json
+from pathlib import Path
+import sys
+from uuid import uuid4
+
+
+def _emit(value: object) -> None:
+    print(json.dumps(value, ensure_ascii=False, indent=2, default=str))
+
+
+def _parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(prog="python -m harness", description="Scoped Android client security harness")
+    commands = parser.add_subparsers(dest="command", required=True)
+    doctor = commands.add_parser("doctor", help="Report local tool and device capabilities")
+    doctor.add_argument("--json", action="store_true", help="Machine-readable JSON output")
+
+    demo = commands.add_parser("demo", help="Run a clearly labeled synthetic fixture demonstration")
+    demo.add_argument("--offline", action="store_true", required=True)
+
+    build = commands.add_parser("lab-build", help="Build and sign the source-controlled synthetic Android lab APK")
+    build.add_argument("--sdk-root")
+
+    onboard = commands.add_parser("onboard", help="Discover devices and local APKs; propose configuration for review")
+    onboard.add_argument("--artifacts", type=Path, default=Path("."))
+    onboard.add_argument("--output", type=Path)
+
+    scope = commands.add_parser("scope", help="Validate an explicit assessment scope")
+    scope_sub = scope.add_subparsers(dest="scope_command", required=True)
+    scope_validate = scope_sub.add_parser("validate")
+    scope_validate.add_argument("--config", required=True, type=Path)
+
+    artifact = commands.add_parser("artifact", help="Inspect or compare APK identity")
+    artifact_sub = artifact.add_subparsers(dest="artifact_command", required=True)
+    inspect = artifact_sub.add_parser("inspect")
+    inspect.add_argument("--path", required=True, type=Path)
+    compare = artifact_sub.add_parser("compare")
+    compare.add_argument("--full", required=True, type=Path)
+    compare.add_argument("--no-protection", required=True, type=Path)
+    compare.add_argument("--differences", type=Path, help="JSON manifest of expected differing fields")
+
+    mobsf = commands.add_parser("mobsf", help="Import MobSF scanner candidates without assigning a security verdict")
+    mobsf_sub = mobsf.add_subparsers(dest="mobsf_command", required=True)
+    mobsf_inspect = mobsf_sub.add_parser("inspect", help="Import a confined local MobSF JSON report")
+    mobsf_inspect.add_argument("--report", required=True, type=Path)
+    mobsf_inspect.add_argument("--report-root", required=True, type=Path)
+    mobsf_inspect.add_argument("--apk", required=True, type=Path)
+    mobsf_inspect.add_argument("--apk-root", required=True, type=Path)
+    mobsf_inspect.add_argument("--expected-package")
+    mobsf_scan = mobsf_sub.add_parser("scan", help="Upload an APK only to an explicit private MobSF origin")
+    mobsf_scan.add_argument("--apk", required=True, type=Path)
+    mobsf_scan.add_argument("--apk-root", required=True, type=Path)
+    mobsf_scan.add_argument("--expected-package")
+    mobsf_scan.add_argument("--url", required=True, help="Literal private IP origin with port")
+    mobsf_scan.add_argument("--key-env", required=True, help="Name of environment variable holding MobSF API key")
+    mobsf_scan.add_argument("--allow-upload", action="store_true", help="Explicitly permit private APK upload for this call")
+    mobsf_scan.add_argument("--allow-private-http", action="store_true", help="Allow unencrypted HTTP to a non-loopback private IP")
+
+    catalog = commands.add_parser("catalog", help="Import pinned official standards snapshot")
+    catalog_sub = catalog.add_subparsers(dest="catalog_command", required=True)
+    sync = catalog_sub.add_parser("sync")
+    sync.add_argument("--config", type=Path, default=Path("configs/catalog.json"))
+    sync.add_argument("--verify-online", action="store_true")
+    sync.add_argument("--details-file", type=Path, help="Write full entries, relations and unparsed records to JSON")
+    applicability = catalog_sub.add_parser("applicability", help="Summarize unresolved lab obligations from a versioned plan")
+    applicability.add_argument("--plan", type=Path, default=Path("configs/lab-applicability.example.json"))
+    applicability.add_argument("--catalog-config", type=Path, default=Path("configs/catalog.json"))
+    applicability.add_argument("--details-file", type=Path, help="Write every obligation and mapping to JSON")
+
+    static = commands.add_parser("static", help="Run narrow signed-APK manifest assertions")
+    static_sub = static.add_subparsers(dest="static_command", required=True)
+    static_inspect = static_sub.add_parser("inspect")
+    static_inspect.add_argument("--config", required=True, type=Path)
+    static_inspect.add_argument("--policy", type=Path, help="Approved artifact-bound JSON expectations")
+    static_run = static_sub.add_parser("run", help="Store narrow manifest checks as managed artifact-level attempts")
+    static_run.add_argument("--config", required=True, type=Path)
+    static_run.add_argument("--policy", required=True, type=Path)
+
+    plan = commands.add_parser("plan", help="Dry-run selected lab assessment plan")
+    plan.add_argument("--config", required=True, type=Path)
+
+    replay = commands.add_parser("replay", help="Replay a configured UI workflow on a selected device")
+    replay.add_argument("--config", required=True, type=Path)
+    replay.add_argument("--workflow", required=True)
+
+    run = commands.add_parser("run", help="Execute the synthetic lab security suite and write evidence/reports")
+    run.add_argument("--config", required=True, type=Path)
+    run.add_argument("--suite", choices=("client_side",), default="client_side")
+    run.add_argument("--case", choices=("all", "secure", "insecure", "blocked"), default="all")
+    run.add_argument("--install", action="store_true", help="Install the selected APK on the explicit selected device")
+    run.add_argument("--allow-physical", action="store_true", help="Allow a selected physical lab device")
+
+    platform_lab = commands.add_parser("platform-lab", help="Run the ordinary-UID synthetic provider lab")
+    platform_lab.add_argument("--config", required=True, type=Path)
+    platform_lab.add_argument("--case", choices=("all", "secure", "insecure", "blocked"), default="all")
+    platform_lab.add_argument("--install", action="store_true", help="Install only the selected provider and helper APKs")
+    platform_lab.add_argument("--allow-physical", action="store_true")
+
+    platform_resume = commands.add_parser("platform-resume", help="Resume unfinished provider lab cases from a verified checkpoint")
+    platform_resume.add_argument("--config", required=True, type=Path)
+    platform_resume.add_argument("--run", required=True)
+    platform_resume.add_argument("--allow-physical", action="store_true")
+
+    resume = commands.add_parser("resume", help="Resume pending lab cases from a verified run checkpoint")
+    resume.add_argument("--config", required=True, type=Path)
+    resume.add_argument("--run", required=True)
+    resume.add_argument("--allow-physical", action="store_true")
+
+    report = commands.add_parser("report", help="Rebuild reports from a frozen plan and append-only attempts")
+    report.add_argument("--config", required=True, type=Path)
+    report.add_argument("--run", required=True)
+    report.add_argument("--output", type=Path)
+
+    comparison = commands.add_parser("compare", help="Compare two stored run summaries without assuming equivalent plans")
+    comparison.add_argument("--config", required=True, type=Path)
+    comparison.add_argument("--baseline", required=True)
+    comparison.add_argument("--current", required=True)
+
+    evidence = commands.add_parser("evidence", help="Inspect managed evidence metadata")
+    evidence_sub = evidence.add_subparsers(dest="evidence_command", required=True)
+    evidence_inspect = evidence_sub.add_parser("inspect")
+    evidence_inspect.add_argument("--config", required=True, type=Path)
+    evidence_inspect.add_argument("--id", required=True)
+    evidence_inspect.add_argument("--show-sanitized", action="store_true")
+    evidence_retention = evidence_sub.add_parser("retention", help="Plan or explicitly apply managed evidence expiry")
+    evidence_retention.add_argument("--config", required=True, type=Path)
+    evidence_retention.add_argument("--older-than-days", required=True, type=int)
+    evidence_retention.add_argument("--apply", action="store_true", help="Retire expired content; preserve metadata and block later report PASS")
+
+    explore = commands.add_parser("explore", help="Run a bounded planner over registered typed harness tools")
+    explore.add_argument("--config", type=Path, help="Bind an authorized scope for live tools")
+    provider = explore.add_mutually_exclusive_group(required=True)
+    provider.add_argument("--replay-plan", type=Path, help="Operator-authored JSON list of typed proposals")
+    provider.add_argument("--model-endpoint", help="Explicit HTTPS JSON planner endpoint")
+    explore.add_argument("--model-token-env", help="Environment variable containing the model token")
+    explore.add_argument("--allow-external-transfer", action="store_true")
+    explore.add_argument("--allow-target-ui-transfer", action="store_true")
+    explore.add_argument("--observe-live", action="store_true")
+    explore.add_argument("--budget-steps", type=int, default=40)
+    explore.add_argument("--budget-seconds", type=int, default=300)
+    explore.add_argument("--budget-tokens", type=int, default=100000)
+    explore.add_argument("--budget-cost", type=float, default=10.0)
+
+    mcp = commands.add_parser("mcp", help="Serve local scoped tools over MCP stdio")
+    mcp_sub = mcp.add_subparsers(dest="mcp_command", required=True)
+    mcp_serve = mcp_sub.add_parser("serve")
+    mcp_serve.add_argument("--config", type=Path, help="Bind one authorized scope at server startup")
+
+    dashboard = commands.add_parser("dashboard", help="Serve a read-only local run dashboard")
+    dashboard.add_argument("--config", required=True, type=Path)
+    dashboard.add_argument("--port", type=int, default=8765)
+
+    return parser
+
+
+def _replay(config_path: Path, workflow_name: str) -> dict:
+    from .artifact import inspect_apk, verify_installed_apk
+    from .config import load_config
+    from .device import ADBDevice, DeviceLease
+    from .ui import load_workflow, replay
+
+    config = load_config(config_path)
+    if config.package_id != "com.example.harnesslab" or config.build_variant != "LAB":
+        raise ValueError("This replay command currently supports only the source-controlled synthetic LAB app")
+    artifact = inspect_apk(config.artifact_path)
+    if artifact.package_id != config.package_id:
+        raise ValueError("Observed APK package differs from configured package")
+    device = ADBDevice(config.device_serial)
+    workflow = load_workflow(config.workflow_path, workflow_name)
+    with DeviceLease(config.device_serial, config.evidence_root.parent / ".leases"):
+        identity = verify_installed_apk(device.adb, config.device_serial, config.package_id, artifact)
+        if not identity["verified"]:
+            raise ValueError(f"Installed package identity unresolved: {identity['reason']}")
+        device.stop(config.package_id)
+        try:
+            device.launch(config.package_id, ".MainActivity", str(uuid4()))
+            result = replay(device, workflow, allowed_package=config.package_id)
+        finally:
+            device.stop(config.package_id)
+    return {"identity": identity, "workflow": result.to_dict(), "validation_kind": "EMULATOR" if device.snapshot().emulator else "PHYSICAL_DEVICE"}
+
+
+def _onboard(artifacts: Path, output: Path | None) -> dict:
+    from .artifact import ArtifactError, inspect_apk
+    from .device import discover_devices
+
+    folder = artifacts.resolve()
+    if not folder.is_dir():
+        raise ValueError(f"Artifact directory not found: {folder}")
+    discovered = []
+    for apk in sorted(folder.glob("*.apk"))[:20]:
+        try:
+            discovered.append(inspect_apk(apk).to_dict())
+        except ArtifactError as exc:
+            discovered.append({"path": str(apk), "error": str(exc)})
+    proposal = {
+        "review_required": True,
+        "devices": discover_devices(),
+        "artifacts": discovered,
+        "config_template": {
+            "scope_id": "REVIEW_REQUIRED",
+            "authorization": "REVIEW_REQUIRED",
+            "artifact_path": "REVIEW_REQUIRED",
+            "package_id": "REVIEW_REQUIRED",
+            "build_variant": "FULL",
+            "device_serial": "env:HARNESS_DEVICE_SERIAL",
+            "allowed_packages": ["REVIEW_REQUIRED"],
+            "allowed_hosts": [],
+            "workflow_path": "REVIEW_REQUIRED",
+            "evidence_root": "../data/evidence",
+        },
+    }
+    if output:
+        output.parent.mkdir(parents=True, exist_ok=True)
+        output.write_text(json.dumps(proposal, indent=2) + "\n", encoding="utf-8")
+        proposal["saved_to"] = str(output.resolve())
+    return proposal
+
+
+def main(argv: list[str] | None = None) -> int:
+    args = _parser().parse_args(argv)
+    try:
+        if args.command == "doctor":
+            from .doctor import diagnose
+            result = diagnose()
+            if args.json:
+                _emit(result)
+            else:
+                for name, info in result["tools"].items():
+                    print(f"{name}: {info.get('version') or info.get('path') or 'unavailable'}")
+                    if not info.get("available") and info.get("remediation"):
+                        print(f"  fix: {info['remediation']}")
+                print("devices:", ", ".join(f"{d['serial']} ({d['state']})" for d in result["devices"]) or "none")
+            return 0
+        if args.command == "lab-build":
+            import subprocess
+            command = [sys.executable, str(Path(__file__).resolve().parent.parent / "lab" / "build.py")]
+            if args.sdk_root:
+                command += ["--sdk-root", args.sdk_root]
+            return subprocess.call(command)
+        if args.command == "demo":
+            from .runner import offline_demo
+            _emit(offline_demo())
+            return 0
+        if args.command == "onboard":
+            _emit(_onboard(args.artifacts, args.output))
+            return 0
+        if args.command == "scope":
+            from .artifact import inspect_apk
+            from .config import load_config
+            config = load_config(args.config)
+            artifact = inspect_apk(config.artifact_path)
+            if artifact.package_id != config.package_id:
+                raise ValueError("Configured package differs from observed APK package")
+            _emit({"valid": True, "scope": config.as_public_dict(), "observed_artifact": artifact.to_dict()})
+            return 0
+        if args.command == "artifact":
+            from .artifact import compare_artifacts, inspect_apk
+            if args.artifact_command == "inspect":
+                _emit(inspect_apk(args.path).to_dict())
+            else:
+                declared = json.loads(args.differences.read_text(encoding="utf-8")) if args.differences else None
+                _emit(compare_artifacts(inspect_apk(args.full), inspect_apk(args.no_protection), declared))
+            return 0
+        if args.command == "mobsf":
+            from .mobsf_adapter import MobSFClient, MobSFConnection, inspect_report_file
+            if args.mobsf_command == "inspect":
+                imported = inspect_report_file(
+                    args.report, args.apk, allowed_report_root=args.report_root,
+                    allowed_artifact_root=args.apk_root,
+                    expected_package=args.expected_package,
+                )
+            else:
+                connection = MobSFConnection(
+                    base_url=args.url, api_key_env=args.key_env,
+                    allow_upload=args.allow_upload,
+                    allow_private_http=args.allow_private_http,
+                )
+                imported = MobSFClient(connection).scan_apk(
+                    args.apk, allowed_artifact_root=args.apk_root,
+                    expected_package=args.expected_package,
+                )
+            _emit(imported.to_dict())
+            return 0
+        if args.command == "catalog":
+            if args.catalog_command == "applicability":
+                from .applicability import plan_lab_applicability
+                full = plan_lab_applicability(args.plan, args.catalog_config)
+                result = {key: full[key] for key in ("plan", "counts", "mappings", "limitations")}
+                if args.details_file:
+                    args.details_file.write_text(json.dumps(full, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+                    result["details_file"] = str(args.details_file.resolve())
+                else:
+                    result["details_available"] = "Pass --details-file PATH to retain every open obligation"
+            else:
+                from .catalog import sync_catalog
+                imported = sync_catalog(args.config, verify_online=args.verify_online)
+                result = imported.to_dict()
+                if args.details_file:
+                    result["details_file"] = str(imported.write_details(args.details_file).resolve())
+            _emit(result)
+            return 0
+        if args.command == "static":
+            from .artifact import inspect_apk
+            from .config import load_config
+            from .static_checks import inspect_manifest_flags
+            config = load_config(args.config)
+            if args.static_command == "run":
+                from .static_assessment import run_static_assessment
+                result = run_static_assessment(config, args.policy)
+                _emit(result)
+                return result["report"]["gate"]["exit_code"]
+            policy = None
+            if args.policy:
+                policy = json.loads(args.policy.read_text(encoding="utf-8"))
+                if not isinstance(policy, dict) or policy.get("scope_id") != config.scope_id:
+                    raise ValueError("Static policy scope_id does not match selected scope")
+                artifact = inspect_apk(config.artifact_path)
+                if policy.get("artifact_sha256") != artifact.sha256:
+                    raise ValueError("Static policy artifact SHA-256 does not match observed APK")
+                if not isinstance(policy.get("expectations"), dict):
+                    raise ValueError("Static policy needs an expectations object")
+            result = inspect_manifest_flags(config.artifact_path,
+                                            expectations=policy["expectations"] if policy else None,
+                                            expected_package=config.package_id)
+            result["policy_reference"] = str(args.policy.resolve()) if args.policy else None
+            _emit(result)
+            return 2 if any(check["verdict"] != "PASS" for check in result["checks"]) else 0
+        if args.command == "plan":
+            from .config import load_config
+            from .runner import plan_lab
+            _emit(plan_lab(load_config(args.config)))
+            return 0
+        if args.command == "replay":
+            result = _replay(args.config, args.workflow)
+            _emit(result)
+            return 0 if result["workflow"]["completed"] else 2
+        if args.command == "run":
+            from .config import load_config
+            from .runner import run_lab
+            cases = ("secure", "insecure", "blocked") if args.case == "all" else (args.case,)
+            result = run_lab(load_config(args.config), selected_cases=cases, install=args.install, allow_physical=args.allow_physical)
+            _emit(result)
+            return result["report"]["gate"]["exit_code"]
+        if args.command == "platform-lab":
+            from .platform_lab import load_platform_config, run_platform_lab
+            cases = ("secure", "insecure", "blocked") if args.case == "all" else (args.case,)
+            result = run_platform_lab(load_platform_config(args.config), selected_cases=cases,
+                                      install=args.install, allow_physical=args.allow_physical)
+            _emit(result)
+            return result["report"]["gate"]["exit_code"]
+        if args.command == "platform-resume":
+            from .platform_lab import load_platform_config, resume_platform_lab
+            result = resume_platform_lab(load_platform_config(args.config), args.run,
+                                         allow_physical=args.allow_physical)
+            _emit(result)
+            return result["report"]["gate"]["exit_code"]
+        if args.command == "resume":
+            from .config import load_config
+            from .runner import resume_lab
+            result = resume_lab(load_config(args.config), args.run, allow_physical=args.allow_physical)
+            _emit(result)
+            return result["report"]["gate"]["exit_code"]
+        if args.command == "report":
+            from .config import load_config
+            from .runner import report_run
+            result = report_run(load_config(args.config), args.run, output=args.output)
+            _emit(result)
+            return result["gate"]["exit_code"]
+        if args.command == "compare":
+            from .config import load_config
+            from .runner import compare_runs
+            _emit(compare_runs(load_config(args.config), args.baseline, args.current))
+            return 0
+        if args.command == "evidence":
+            from .config import load_config
+            from .evidence import EvidenceStore
+            store = EvidenceStore(load_config(args.config, require_artifact=False).evidence_root)
+            if args.evidence_command == "retention":
+                result = (store.apply_retention if args.apply else store.retention_plan)(
+                    older_than_days=args.older_than_days
+                )
+                result["applied"] = args.apply
+            else:
+                record = store.load(args.id)
+                result = asdict(record)
+                if args.show_sanitized:
+                    if record.restricted:
+                        raise ValueError("Raw restricted evidence cannot be printed by this command")
+                    result["content"] = store.read_text(record)
+            _emit(result)
+            return 0
+        if args.command == "explore":
+            from .agent import AgentBudget, HTTPJSONProvider, ReplayProvider, run_agent
+            if args.observe_live and not args.config:
+                raise ValueError("--observe-live requires --config")
+            if args.replay_plan:
+                proposals = json.loads(args.replay_plan.read_text(encoding="utf-8"))
+                selected_provider = ReplayProvider(proposals)
+            else:
+                if not args.model_token_env:
+                    raise ValueError("--model-token-env is required with --model-endpoint")
+                selected_provider = HTTPJSONProvider(
+                    args.model_endpoint, token_env=args.model_token_env,
+                    allow_external_transfer=args.allow_external_transfer,
+                    allow_target_ui_transfer=args.allow_target_ui_transfer,
+                )
+            budget = AgentBudget(max_steps=args.budget_steps, max_seconds=args.budget_seconds,
+                                 max_tokens=args.budget_tokens, max_cost=args.budget_cost)
+            result = run_agent(selected_provider, config_path=args.config, budget=budget, observe_live=args.observe_live)
+            _emit(result)
+            return 0 if result["status"] == "COMPLETED" else 2
+        if args.command == "mcp":
+            from .mcp_server import serve_stdio
+            serve_stdio(args.config)
+            return 0
+        if args.command == "dashboard":
+            from .config import load_config
+            from .dashboard import serve_dashboard
+            serve_dashboard(load_config(args.config, require_artifact=False), port=args.port)
+            return 0
+        raise ValueError("Unsupported command")
+    except Exception as exc:
+        print(f"ERROR: {exc}", file=sys.stderr)
+        return 2
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

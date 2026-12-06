@@ -1,0 +1,14 @@
+[
+  {
+    "tool": "workflow_replay",
+    "arguments": {"workflow": "secure_log_control"},
+    "rationale": "Replay one registered lab workflow on the selected verified emulator",
+    "usage": {"tokens": 0, "cost": 0}
+  },
+  {
+    "tool": "finish",
+    "arguments": {},
+    "rationale": "End after the registered action",
+    "usage": {"tokens": 0, "cost": 0}
+  }
+]

@@ -1,0 +1,14 @@
+[
+  {
+    "tool": "catalog_query",
+    "arguments": {"query": "STORAGE", "limit": 2},
+    "rationale": "Inspect pinned MASVS storage controls before selecting registered checks",
+    "usage": {"tokens": 0, "cost": 0}
+  },
+  {
+    "tool": "finish",
+    "arguments": {},
+    "rationale": "End the offline catalog example",
+    "usage": {"tokens": 0, "cost": 0}
+  }
+]

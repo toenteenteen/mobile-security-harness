@@ -1,0 +1,2 @@
+# Build-only dependency. The core runtime has no third-party Python packages.
+setuptools==80.9.0

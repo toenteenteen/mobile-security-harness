@@ -1,0 +1,29 @@
+# Example only. The device pipeline was not executed in Bitbucket.
+# Configure a self-hosted Windows runner with labels self.hosted, windows,
+# and android-lab, plus Python/JDK/Android SDK and an unlocked isolated emulator.
+image: python:3.13.3-slim
+
+pipelines:
+  default:
+    - step:
+        name: Offline contract tests
+        script:
+          - python -B -m unittest discover -s tests -v
+          - python -B -m harness demo --offline
+  custom:
+    android-lab-device:
+      - step:
+          name: Android lab device (manual custom pipeline)
+          runs-on:
+            - self.hosted
+            - windows
+            - android-lab
+          script:
+            - >-
+              if (-not $env:ANDROID_SDK_ROOT -or -not $env:HARNESS_DEVICE_SERIAL -or -not $env:HARNESS_EVIDENCE_ROOT) { throw 'Configure ANDROID_SDK_ROOT, HARNESS_DEVICE_SERIAL and HARNESS_EVIDENCE_ROOT on the runner.' }
+            - python -B -m unittest discover -s tests -v
+            - python -B -m harness doctor --json
+            - python -B -m harness lab-build --sdk-root $env:ANDROID_SDK_ROOT
+            - python -B -m harness scope validate --config configs/lab.example.json
+            - python -B -m harness plan --config configs/lab.example.json
+            - python -B -m harness run --config configs/lab.example.json --suite client_side --install

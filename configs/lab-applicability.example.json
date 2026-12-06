@@ -1,0 +1,109 @@
+{
+  "schema_version": 1,
+  "plan_id": "LAB-APP-LOGGING",
+  "plan_version": 1,
+  "scope": {
+    "kind": "SYNTHETIC_LAB",
+    "package_id": "com.example.harnesslab",
+    "artifact_sha256": "56aa17f2f0a11c7099f9616f5e017a62a1893042a86dad410e78ae1e6e035915",
+    "feature_inventory": "INCOMPLETE"
+  },
+  "catalog_sources": [
+    {
+      "kind": "owasp_masvs_cyclonedx",
+      "version": "v2.1.0",
+      "commit": "8e133d09f4140518ed04cc254b18be9ff4990ffc",
+      "snapshot_sha256": "abedfcdf6cbd38ffa30a2ae6fc9f98ad7cddff59f0ad35932117559a2a27e0ae"
+    },
+    {
+      "kind": "owasp_maswe_yaml",
+      "version": "v1.0.0",
+      "commit": "308b82b4bbe29166934fb5a621b40471cfea61db",
+      "snapshot_sha256": "702d6be7530811968d5ae404d08f6269f6bdff3cfea212094d0f6bbc50904e47"
+    },
+    {
+      "kind": "owasp_mastg_metadata",
+      "version": "v2.0.0",
+      "commit": "990472dbcffe126f5556045d60270c4ffdfdde72",
+      "snapshot_sha256": "9a03915d99edbc8781639180bf644a7a27bae8cf92965cee979b5842176c74c7"
+    }
+  ],
+  "features": [
+    {
+      "feature_id": "LAB-FEATURE-LOGGING",
+      "title": "Synthetic sensitive-data logging action",
+      "description": "The lab activity has a secure no-secret action and an intentionally insecure log action. The feature inventory is limited to this lab behavior.",
+      "source_evidence_ids": ["LAB-SRC-MAIN", "LAB-SRC-WORKFLOW"],
+      "review_state": "PROPOSED"
+    }
+  ],
+  "questions": [
+    {
+      "question_id": "LAB-Q-LOG-001",
+      "feature_id": "LAB-FEATURE-LOGGING",
+      "text": "For the selected lab workflow, does the current-attempt app log contain the synthetic secret marker after the action?",
+      "local_test_ids": ["ORG-LAB-LOG-001"],
+      "evidence_ref_ids": ["LAB-SRC-MAIN", "LAB-SRC-WORKFLOW", "LAB-REQ-LOGCAT"],
+      "review_state": "PROPOSED"
+    }
+  ],
+  "local_tests": [
+    {
+      "test_id": "ORG-LAB-LOG-001",
+      "cases": [
+        {"condition": "secure", "workflow": "secure_log_control", "checkpoint": "after_action"},
+        {"condition": "insecure", "workflow": "insecure_log_case", "checkpoint": "after_action"},
+        {"condition": "blocked", "workflow": "blocked_capture_control", "checkpoint": "after_action"}
+      ],
+      "review_state": "PROPOSED"
+    }
+  ],
+  "evidence": [
+    {
+      "evidence_ref_id": "LAB-SRC-MAIN",
+      "kind": "SOURCE_CONTEXT",
+      "path": "lab/android/src/com/example/harnesslab/MainActivity.java",
+      "sha256": "c4f81154581e654cbea7244f72fc3cb74eb926d2bd49561f5a2ccb33045894e4",
+      "review_state": "PROPOSED",
+      "note": "Source context for the synthetic log and no-secret actions; not runtime evidence."
+    },
+    {
+      "evidence_ref_id": "LAB-SRC-WORKFLOW",
+      "kind": "SOURCE_CONTEXT",
+      "path": "workflows/lab.json",
+      "sha256": "e94265f49e8f6e202a14edd6bdaecaac06dcd6ccbe0e9720ed2db31708b3e163",
+      "review_state": "PROPOSED",
+      "note": "Source context for three registered lab workflows; not proof of execution."
+    },
+    {
+      "evidence_ref_id": "LAB-REQ-LOGCAT",
+      "kind": "RUNTIME_EVIDENCE_REQUIRED",
+      "test_id": "ORG-LAB-LOG-001",
+      "required_context": ["artifact_sha256", "package_id", "attempt_id", "capture_started", "capture_complete", "workflow_complete", "identity_verified"],
+      "review_state": "PROPOSED",
+      "note": "A managed, current-attempt log capture with verified identity and completed workflow is required before a narrow test verdict; no evidence ID is attached to this plan."
+    }
+  ],
+  "mappings": [
+    {
+      "mapping_id": "LAB-MAP-MASWE-0005",
+      "question_id": "LAB-Q-LOG-001",
+      "obligation_id": "MASWE-0005",
+      "catalog_kind": "weakness",
+      "catalog_version": "v1.0.0",
+      "relationship": "PARTIAL_TOPIC_OVERLAP",
+      "rationale": "The local question covers one synthetic log exposure case. The weakness includes sensitive-data insertion into logs more broadly.",
+      "review_state": "PROPOSED"
+    },
+    {
+      "mapping_id": "LAB-MAP-MASVS-STORAGE-2",
+      "question_id": "LAB-Q-LOG-001",
+      "obligation_id": "MASVS-STORAGE-2",
+      "catalog_kind": "control",
+      "catalog_version": "v2.1.0",
+      "relationship": "PARTIAL_TOPIC_OVERLAP",
+      "rationale": "The local question covers the logging aspect of sensitive-data leakage only; other leak paths in this control remain unassessed.",
+      "review_state": "PROPOSED"
+    }
+  ]
+}

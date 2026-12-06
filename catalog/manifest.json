@@ -1,0 +1,50 @@
+{
+  "schema_version": 1,
+  "retrieved_at": "2026-12-05T15:31:51Z",
+  "source_project": "OWASP/masvs",
+  "source_release": "v2.1.0",
+  "release_page": "https://github.com/OWASP/masvs/releases/tag/v2.1.0",
+  "release_asset": "https://github.com/OWASP/masvs/releases/download/v2.1.0/OWASP_MASVS.cdx.json",
+  "asset_size_bytes": 28264,
+  "snapshot_path": "catalog/snapshots/OWASP_MASVS_v2.1.0.cdx.json",
+  "snapshot_sha256": "abedfcdf6cbd38ffa30a2ae6fc9f98ad7cddff59f0ad35932117559a2a27e0ae",
+  "tag_object": "1de2913fe799137ac4695eabaae633da693070cd",
+  "source_commit": "8e133d09f4140518ed04cc254b18be9ff4990ffc",
+  "license": "CC-BY-SA-4.0",
+  "attribution": "OWASP Mobile Application Security Verification Standard Project",
+  "trust_note": "The local checksum identifies reviewed bytes. The official release asset is not cryptographically signed by this project; use verify_online to recheck the current GitHub tag and asset.",
+  "additional_sources": [
+    {
+      "project": "OWASP/maswe",
+      "release": "v1.0.0",
+      "release_page": "https://github.com/OWASP/maswe/releases/tag/v1.0.0",
+      "commit": "308b82b4bbe29166934fb5a621b40471cfea61db",
+      "tree_sha": "d27f36dc07b669261e5ca7ef7b555c7c448fb2a6",
+      "asset_url": "https://github.com/OWASP/maswe/releases/download/v1.0.0/OWASP_MASWE.yaml",
+      "asset_sha256": "55288b0ff60003691a877a693f28f07455a5352d5c0f9163b434b5a9e4b563d7",
+      "asset_size_bytes": 71579,
+      "source_snapshot": "catalog/snapshots/OWASP_MASWE_v1.0.0.yaml",
+      "normalized_snapshot": "catalog/snapshots/OWASP_MASWE_v1.0.0.normalized.json",
+      "normalized_sha256": "702d6be7530811968d5ae404d08f6269f6bdff3cfea212094d0f6bbc50904e47",
+      "license": "CC-BY-SA-4.0",
+      "attribution": "OWASP Mobile Application Security Weakness Enumeration Project"
+    },
+    {
+      "project": "OWASP/mastg",
+      "release": "v2.0.0",
+      "release_page": "https://github.com/OWASP/mastg/releases/tag/v2.0.0",
+      "commit": "990472dbcffe126f5556045d60270c4ffdfdde72",
+      "tree_sha": "ed5ddbfd4d50ee95c693fc7588792a20c3286819",
+      "retrieval_url": "https://codeload.github.com/OWASP/mastg/zip/990472dbcffe126f5556045d60270c4ffdfdde72",
+      "retrieved_archive_sha256": "63afcd62310c8cb62b29877753f6fe977619d9a9bf55a802b1983e3b568609a0",
+      "retrieved_archive_size_bytes": 62202863,
+      "metadata_snapshot": "catalog/snapshots/OWASP_MASTG_v2.0.0.metadata.json",
+      "metadata_sha256": "9a03915d99edbc8781639180bf644a7a27bae8cf92965cee979b5842176c74c7",
+      "profile_document_sha256": "532775c28b068a2b977934c316ee99ec54e47a332cfda5cf7a65be93542c95ae",
+      "profile_document_blob_sha": "d172dfd3a8dff897b961cd0f1f15531bae4506a6",
+      "license": "CC-BY-SA-4.0",
+      "attribution": "OWASP Mobile Application Security Testing Guide Project",
+      "extraction": "292 test Markdown front matters and one profile document from the pinned Git tree; all test Git blob IDs checked against the official tree during snapshot generation. The 62 MB source archive is not bundled."
+    }
+  ]
+}

@@ -1,0 +1,102 @@
+"""Read-only dashboard scope and output-escaping checks."""
+
+from __future__ import annotations
+
+from http.client import HTTPConnection
+from pathlib import Path
+import tempfile
+import threading
+import unittest
+from uuid import uuid4
+
+from harness.config import ScopeConfig
+from harness.coverage import AssessmentPlan, AssessmentUnit
+from harness.dashboard import DashboardError, list_run_ids, load_current_report, make_server, render_evidence_metadata, render_index, render_run
+from harness.evaluation import AttemptStore, evaluate_log_absence
+from harness.evidence import EvidenceContext, EvidenceStore
+from harness.runner import _save_plan
+
+
+def config_for(root: Path) -> ScopeConfig:
+    return ScopeConfig("fixture", "recorded", root / "not-used.apk", "com.example.harnesslab", "LAB",
+                       "fixture-device", ("com.example.harnesslab",), (), root / "not-used.json",
+                       root / "evidence", root / "not-used-config.json")
+
+
+def one_plan(config: ScopeConfig, run_id: str, *, unit_id: str = "ORG-LAB-LOG-001:secure") -> None:
+    unit = AssessmentUnit(unit_id, "ORG-LAB-LOG-001", "secure", "a" * 64,
+                          "com.example.harnesslab", "FIXTURE", "WORKFLOW", ("ORG-LAB-LOG-001",),
+                          device_serial="fixture-device", workflow="secure_log_control", checkpoint="after_action")
+    _save_plan(config, run_id, AssessmentPlan.freeze("fixture-plan", 1, "LOCAL-SYNTHETIC-LAB-v1", (unit,)))
+
+
+class DashboardTests(unittest.TestCase):
+    def test_run_id_path_and_imported_html_are_confined(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            config = config_for(Path(tmp))
+            run_id = str(uuid4())
+            one_plan(config, run_id, unit_id="<script>alert(1)</script>")
+            AttemptStore(config.evidence_root.parent / "attempts.sqlite")
+            html = render_run(config, run_id).decode("utf-8")
+            self.assertIn("&lt;script&gt;alert(1)&lt;/script&gt;", html)
+            self.assertNotIn("<script>alert(1)</script>", html)
+            self.assertEqual(list_run_ids(config), [run_id])
+            with self.assertRaises(DashboardError):
+                load_current_report(config, "../..")
+            plan_path = config.evidence_root.parent / "plans" / f"{run_id}.json"
+            plan_path.write_text(plan_path.read_text(encoding="utf-8").replace("fixture-plan", "changed-plan"), encoding="utf-8")
+            self.assertIn("Unavailable runs", render_index(config).decode("utf-8"))
+
+    def test_evidence_link_shows_metadata_without_content(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            config = config_for(Path(tmp))
+            run_id, attempt_id = str(uuid4()), str(uuid4())
+            one_plan(config, run_id)
+            context = EvidenceContext(run_id, attempt_id, "ORG-LAB-LOG-001", "secure", "a" * 64,
+                                      "com.example.harnesslab", "fixture-device", "secure_log_control", "after_action",
+                                      capture_started=True, capture_complete=True, workflow_complete=True,
+                                      identity_verified=True)
+            store = EvidenceStore(config.evidence_root)
+            record = store.capture_text(context, f"I HarnessLab: attempt_id={attempt_id} SECURE_ACTION_DONE\n")
+            evaluation = evaluate_log_absence(store, record.evidence_id, context, "SYNTHETIC_SECRET=LAB_ONLY_42")
+            AttemptStore(config.evidence_root.parent / "attempts.sqlite").record(context, evaluation)
+            run_html = render_run(config, run_id).decode("utf-8")
+            self.assertIn(record.evidence_id, run_html)
+            metadata = render_evidence_metadata(config, run_id, record.evidence_id).decode("utf-8")
+            self.assertIn(record.content_sha256, metadata)
+            self.assertNotIn("SECURE_ACTION_DONE", metadata)
+            self.assertNotIn("I HarnessLab", metadata)
+            with self.assertRaises(DashboardError):
+                render_evidence_metadata(config, run_id, "b" * 32)
+
+    def test_http_rejects_foreign_host_and_traversal(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            server = make_server(config_for(Path(tmp)), 0)
+            worker = threading.Thread(target=server.serve_forever, daemon=True)
+            worker.start()
+            try:
+                conn = HTTPConnection("127.0.0.1", server.server_port, timeout=3)
+                conn.putrequest("GET", "/", skip_host=True)
+                conn.putheader("Host", "evil.example")
+                conn.endheaders()
+                response = conn.getresponse()
+                self.assertEqual(response.status, 403)
+                response.read()
+                conn.close()
+
+                conn = HTTPConnection("127.0.0.1", server.server_port, timeout=3)
+                conn.putrequest("GET", "/run/../../etc/passwd", skip_host=True)
+                conn.putheader("Host", f"127.0.0.1:{server.server_port}")
+                conn.endheaders()
+                response = conn.getresponse()
+                self.assertEqual(response.status, 404)
+                response.read()
+                conn.close()
+            finally:
+                server.shutdown()
+                server.server_close()
+                worker.join(timeout=2)
+
+
+if __name__ == "__main__":
+    unittest.main()
