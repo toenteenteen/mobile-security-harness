@@ -8,8 +8,9 @@ observation. Their bounded metadata is listed separately from assessment
 verdicts in the dashboard and via the MCP `tool_observations` action. The
 14-tool MCP registry supports Claude Code/Desktop; MobSF upload through MCP
 requires an explicit private origin, key-variable name, and startup opt-in.
-Claude Code connected in an isolated Windows config. The local Windows suite
-passed **137 tests (one skipped)**. A real MobSF service, new scoped Appium
+Claude Code connected in an isolated Windows config. The local Windows and
+hosted Mac Apple Silicon/Intel suites each passed **137 tests (one skipped)**.
+A real MobSF service, new scoped Appium
 session, successful Frida hook, Mac emulator, Claude Desktop on Mac, and
 target-app execution remain unvalidated. See [external tools](docs/TOOLS.md),
 [Claude setup](docs/CLAUDE.md), and [fit assessment](docs/TOOL_EVALUATION.md).

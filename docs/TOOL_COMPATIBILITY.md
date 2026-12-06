@@ -36,9 +36,10 @@ runner image manifests currently list Android SDK Platform 36 and Build-Tools
 builds and inspects the signed synthetic APKs from that wheel outside the
 checkout, then runs offline tests and the fixture demo. It does not run an
 Android emulator or upload build products. See the [Mac setup guide](MACOS.md)
-for local commands. [Apple Silicon](https://github.com/toenteenteen/mobile-security-harness/actions/runs/47611261933)
-and [Intel](https://github.com/toenteenteen/mobile-security-harness/actions/runs/47611408376)
-workflow runs passed on 2026-12-06. This checks hosted macOS build and offline
+for local commands. The expanded 137-test suite passed on
+[Apple Silicon](https://github.com/toenteenteen/mobile-security-harness/actions/runs/47616590651)
+and [Intel](https://github.com/toenteenteen/mobile-security-harness/actions/runs/47616592607)
+on 2026-12-06. This checks hosted macOS build and offline
 behavior, not an Android emulator or a target app on a user's Mac.
 
 The host's default Node.js 20.13.1 is below [Appium 4's requirement](https://appium.io/docs/en/4.0/quickstart/requirements/): `^22.22.2 || ^24.15.0 || >=26.0.0`, with npm 10 or newer. The local Node ZIP came from the [official Node 24.15.0 release](https://nodejs.org/en/blog/release/v24.15.0). Its Windows x64 ZIP SHA-256 is `cc5149eabd53779ce1e7bdc5401643622d0c7e6800ade18928a767e940bb0e62`. The [UiAutomator2 10.4.2 release](https://github.com/appium/appium-uiautomator2-driver/releases/tag/v10.4.2) was pinned with Appium 4.0.2.

@@ -14,10 +14,15 @@ After the external-tool and Claude MCP integration, the Windows local suite
 completed **137 tests, OK (skipped=1)**. The new tests cover scoped MobSF
 identity and fake-server behavior, Appium lab scope/cleanup/error redaction,
 Frida metadata inventory, dashboard separation, MCP registration, and
-loopback-only Appium origin validation. The 121-test Mac CI results above
-predate these additions; Mac runtime compatibility of the additions is still
-unverified. No real MobSF service, new scoped Appium live session, successful
-Frida hook, or target APK was tested in this pass.
+loopback-only Appium origin validation. The expanded suite then passed on
+hosted [Apple Silicon](https://github.com/toenteenteen/mobile-security-harness/actions/runs/47616590651)
+and [Intel](https://github.com/toenteenteen/mobile-security-harness/actions/runs/47616592607)
+at commit `c82f4e1`: each installed the wheel, built/inspected all three
+signed synthetic APKs, ran **137 tests, OK (skipped=1)**, and completed the
+fixture demo. Initial runs at commit `ba75a3d` exposed two Mac-only test path
+assumptions (`/var` versus `/private/var`); corrected assertions passed in
+the linked reruns. No real MobSF service, new scoped Appium live session,
+successful Frida hook, Mac emulator, or target APK was tested in this pass.
 
 `python -B -m harness demo --offline`: fixture secure **PASS**, insecure **FAIL**, and disabled capture **INCONCLUSIVE/BLOCKED**. The report gate correctly returned `ready=false`, `exit_code=2`; the demo command itself returned 0 because all expected fixture behaviors were produced. Output is under the user's OS temp directory and is labeled `FIXTURE`.
 
@@ -73,9 +78,10 @@ APKs from that wheel outside the checkout, then runs the offline suite and
 fixture demo. It publishes no APK, keystore, or evidence artifact. Local
 PyYAML parsing confirmed the workflow has only a manual trigger, the two
 permitted runner choices, and eight steps.
-The workflow later passed on both hosted Mac architectures, as recorded at
-the top of this document. No local user Mac emulator or target-app run has
-executed. The hosted CI check does not run an Android emulator.
+The workflow later passed the expanded 137-test suite on both hosted Mac
+architectures, as recorded at the top of this document. No local user Mac
+emulator or target-app run has executed. The hosted CI check does not run an
+Android emulator.
 
 ## Standards and compatibility checks
 

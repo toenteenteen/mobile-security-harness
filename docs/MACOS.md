@@ -151,10 +151,11 @@ before manually starting the job.
 
 ## Current limits
 
-The Windows-hosted Android emulator run, the 137-test Windows suite (one
-skipped), and the earlier 121-test passing hosted Mac runs are documented in
-[validation](VALIDATION.md). The new external-tool and Claude changes have
-not yet run in Mac CI. There has been no local Mac emulator execution yet.
+The Windows-hosted Android emulator run and the 137-test suites (one skipped)
+on Windows and hosted [Apple Silicon](https://github.com/toenteenteen/mobile-security-harness/actions/runs/47616590651)
+and [Intel](https://github.com/toenteenteen/mobile-security-harness/actions/runs/47616592607)
+are documented in [validation](VALIDATION.md). There has been no local Mac
+emulator execution yet.
 Appium's optional UI transport was tested on Windows only. The Frida live
 hook was blocked on the Windows-hosted emulator and remains unvalidated on
 Mac. The synthetic lab is not a FULL/NO_PROTECTION target assessment, and
