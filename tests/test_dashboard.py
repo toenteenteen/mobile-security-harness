@@ -5,14 +5,17 @@ from __future__ import annotations
 from http.client import HTTPConnection
 import json
 from pathlib import Path
+import re
 import tempfile
 import threading
 import unittest
+from unittest.mock import patch
+from urllib.parse import urlencode
 from uuid import uuid4
 
 from harness.config import ScopeConfig
 from harness.coverage import AssessmentPlan, AssessmentUnit
-from harness.dashboard import DashboardError, list_run_ids, load_current_report, make_server, render_evidence_metadata, render_index, render_run
+from harness.dashboard import DashboardError, list_run_ids, load_current_report, make_server, render_device, render_evidence_metadata, render_index, render_run
 from harness.evaluation import AttemptStore, evaluate_log_absence
 from harness.evidence import EvidenceContext, EvidenceStore
 from harness.runner import _save_plan
@@ -29,6 +32,36 @@ def one_plan(config: ScopeConfig, run_id: str, *, unit_id: str = "ORG-LAB-LOG-00
                           "com.example.harnesslab", "FIXTURE", "WORKFLOW", ("ORG-LAB-LOG-001",),
                           device_serial="fixture-device", workflow="secure_log_control", checkpoint="after_action")
     _save_plan(config, run_id, AssessmentPlan.freeze("fixture-plan", 1, "LOCAL-SYNTHETIC-LAB-v1", (unit,)))
+
+
+def inventory_for(config: ScopeConfig) -> dict:
+    return {
+        "schema_version": 1, "scope_id": config.scope_id, "package_id": config.package_id,
+        "collected_at_utc": "2026-12-06T00:00:00+00:00",
+        "artifact": {"sha256": "a" * 64, "version_name": "1", "version_code": 1,
+                     "min_sdk": 23, "target_sdk": 36, "signer_sha256": "b" * 64,
+                     "signature_verified": True},
+        "device": {"state": "VERIFIED", "serial": config.device_serial,
+                   "model": "Synthetic emulator", "api_level": "34",
+                   "installed_identity": {"verified": True},
+                   "permission_grants": [{"name": "android.permission.CAMERA", "granted": False}]},
+        "components": {
+            "activities": [{"name": "com.example.harnesslab.MainActivity", "exported": True,
+                            "launchable": True, "permission": None, "intent_filters": []}],
+            "deep_links": [{"uri_pattern": "https://lab.example.invalid/harness",
+                            "activity": "com.example.harnesslab.MainActivity", "scheme": "https",
+                            "host": "lab.example.invalid", "port": None, "path": "/harness",
+                            "path_prefix": None, "action_allowed": True}],
+            "permissions": [{"name": "android.permission.CAMERA", "max_sdk_version": None}],
+            "services": [], "receivers": [], "providers": [],
+        },
+        "obfuscation": {"state": "UNKNOWN", "tool_hint": None, "signals": [],
+                        "confidence": "HEURISTIC_ONLY"},
+        "candidates": [{"id": "FLAG_DEBUGGABLE", "title": "Debuggable enabled",
+                        "reason": "Review runtime behavior", "status": "REVIEW_REQUIRED",
+                        "source": "MANIFEST_DECLARATION"}],
+        "truncation": {}, "security_verdict": None,
+    }
 
 
 class DashboardTests(unittest.TestCase):
@@ -69,6 +102,8 @@ class DashboardTests(unittest.TestCase):
 
             run_html = render_run(config, run_id).decode("utf-8")
             self.assertIn("Frozen plan context", run_html)
+            self.assertIn("Evidence-backed test ledger", run_html)
+            self.assertIn("Reproduction context &amp; evidence", run_html)
             self.assertIn("com.example.harnessplatform", run_html)
             self.assertIn("provider-emulator", run_html)
             self.assertNotIn("com.example.harnesslab", run_html)
@@ -142,6 +177,249 @@ class DashboardTests(unittest.TestCase):
                 server.shutdown()
                 server.server_close()
                 worker.join(timeout=2)
+
+    def test_device_page_separates_inventory_candidates_and_read_only_actions(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            config = config_for(Path(tmp))
+            with patch("harness.dashboard.collect_inventory", return_value=inventory_for(config)):
+                html = render_device(config).decode("utf-8")
+                self.assertIn("Device &amp; app inventory", html)
+                self.assertIn("com.example.harnesslab.MainActivity", html)
+                self.assertIn("https://lab.example.invalid/harness", html)
+                self.assertIn("Runtime grant: Denied", html)
+                self.assertIn("Review candidate", html)
+                self.assertIn("Candidates are prompts for testing, not confirmed findings", html)
+                self.assertNotIn("action='/device/action'", html)
+                active = render_device(config, allow_actions=True, csrf_token="test-token").decode("utf-8")
+                self.assertEqual(active.count("action='/device/action'"), 2)
+                self.assertIn("name='kind' value='deeplink'", active)
+
+    def test_implicit_export_state_is_unknown_and_never_actionable(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            config = config_for(Path(tmp))
+            inventory = inventory_for(config)
+            inventory["components"]["activities"][0]["exported"] = None
+            inventory["components"]["deep_links"] = []
+            with patch("harness.dashboard.collect_inventory", return_value=inventory):
+                page = render_device(config, allow_actions=True, csrf_token="test-token").decode("utf-8")
+            self.assertIn("Unknown/implicit — review effective OS state", page)
+            self.assertNotIn("Not exported", page)
+            self.assertNotIn("Launch activity</button>", page)
+            self.assertNotIn("action='/device/action'", page)
+
+    def test_component_displays_every_collected_filter_and_omission_count(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            config = config_for(Path(tmp))
+            inventory = inventory_for(config)
+            activity = inventory["components"]["activities"][0]
+            activity["intent_filters"] = [
+                {"actions": [f"android.intent.action.TEST_{index:02d}"],
+                 "categories": ["android.intent.category.DEFAULT"], "data": []}
+                for index in range(30)
+            ]
+            activity["intent_filters_truncated"] = 3
+            with patch("harness.dashboard.collect_inventory", return_value=inventory):
+                page = render_device(config).decode("utf-8")
+            self.assertIn("30 intent filter(s)", page)
+            self.assertIn("android.intent.action.TEST_00", page)
+            self.assertIn("android.intent.action.TEST_29", page)
+            self.assertEqual(page.count("android.intent.action.TEST_"), 30)
+            self.assertIn("3 additional intent filter(s) omitted by collector", page)
+
+    def test_intent_filter_shows_omitted_action_category_and_data_states(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            config = config_for(Path(tmp))
+            inventory = inventory_for(config)
+            inventory["components"]["activities"][0]["intent_filters"] = [{
+                "actions": ["android.intent.action.VIEW"],
+                "categories": ["android.intent.category.BROWSABLE"],
+                "data": [{"scheme": "https", "host": "lab.example.invalid"}],
+                "actions_truncated": 2, "categories_truncated": 3,
+                "data_truncated": True,
+            }]
+            with patch("harness.dashboard.collect_inventory", return_value=inventory):
+                page = render_device(config).decode("utf-8")
+            self.assertIn("2 additional action(s) omitted", page)
+            self.assertIn("3 additional category(s) omitted", page)
+            self.assertIn("Data declarations truncated", page)
+
+    def test_incomplete_deep_link_inventory_warns_without_exact_count(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            config = config_for(Path(tmp))
+            inventory = inventory_for(config)
+            inventory["truncation"] = {"deep_links": None, "deep_links_incomplete": True,
+                                       "deep_links_omitted_at_least": 1}
+            with patch("harness.dashboard.collect_inventory", return_value=inventory):
+                page = render_device(config).decode("utf-8")
+            self.assertIn("Deep-link inventory incomplete", page)
+            self.assertIn("At least 1 additional deep link(s) omitted", page)
+            self.assertIn("This inventory is partial", page)
+            self.assertNotIn("deep_links_omitted_at_least:", page)
+
+    def test_deep_link_diagnostic_count_does_not_claim_truncation(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            config = config_for(Path(tmp))
+            inventory = inventory_for(config)
+            inventory["truncation"] = {"deep_links": 0, "deep_links_incomplete": False,
+                                       "deep_links_omitted_at_least": 0,
+                                       "deep_link_combinations_checked": 1}
+            with patch("harness.dashboard.collect_inventory", return_value=inventory):
+                page = render_device(config).decode("utf-8")
+            self.assertIn("https://lab.example.invalid/harness", page)
+            self.assertNotIn("This inventory is partial", page)
+            self.assertNotIn("Collector limits omitted", page)
+
+    def test_all_collected_permissions_and_runtime_grants_are_visible(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            config = config_for(Path(tmp))
+            inventory = inventory_for(config)
+            names = [f"com.example.permission.TEST_{index:03d}" for index in range(250)]
+            inventory["components"]["permissions"] = [
+                {"name": name, "max_sdk_version": None} for name in names
+            ]
+            inventory["device"]["permission_grants"] = [
+                {"name": name, "granted": index == 249}
+                for index, name in enumerate(names)
+            ]
+            with patch("harness.dashboard.collect_inventory", return_value=inventory):
+                page = render_device(config).decode("utf-8")
+            self.assertIn("250 manifest entries", page)
+            self.assertEqual(page.count("com.example.permission.TEST_"), 250)
+            self.assertIn("com.example.permission.TEST_249</code></strong><small>Runtime grant: Granted", page)
+
+    def test_manifest_flags_and_provider_metadata_are_bounded_and_escaped(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            config = config_for(Path(tmp))
+            inventory = inventory_for(config)
+            inventory["application_flags"] = {
+                "debuggable": {"observed": True, "explicit": True,
+                               "interpretation": "COMPILED_DECLARATION_ONLY"},
+            }
+            inventory["network_security_config_declared"] = False
+            inventory["components"]["providers"] = [{
+                "name": "com.example.harnesslab.LabProvider", "exported": True,
+                "permission": None, "read_permission": "android.permission.READ",
+                "write_permission": "android.permission.WRITE", "authorities": "evil<script>",
+                "intent_filters": [],
+            }]
+            with patch("harness.dashboard.collect_inventory", return_value=inventory):
+                page = render_device(config).decode("utf-8")
+            self.assertIn("Manifest security declarations", page)
+            self.assertIn("Network security config declared", page)
+            self.assertIn("observed=True; explicit=True", page)
+            self.assertIn("Authorities: <code>evil&lt;script&gt;", page)
+            self.assertIn("Read permission: <code>android.permission.READ", page)
+            self.assertIn("Write permission: <code>android.permission.WRITE", page)
+            self.assertNotIn("evil<script>", page)
+
+    def test_device_status_uses_matching_frozen_apk_and_device_only(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            config = config_for(Path(tmp))
+            matching_run = str(uuid4())
+            one_plan(config, matching_run)
+            AttemptStore(config.evidence_root.parent / "attempts.sqlite")
+            with patch("harness.dashboard.collect_inventory", return_value=inventory_for(config)):
+                page = render_device(config).decode("utf-8")
+                self.assertIn("Harness status", page)
+                self.assertIn(f"/run/{matching_run}", page)
+                other_run = str(uuid4())
+                other = AssessmentUnit("other", "OTHER", "secure", "b" * 64,
+                                       config.package_id, "FIXTURE", "WORKFLOW", ("OTHER",),
+                                       device_serial=config.device_serial, workflow="other",
+                                       checkpoint="after_action")
+                _save_plan(config, other_run, AssessmentPlan.freeze(
+                    "other-plan", 1, "LOCAL-SYNTHETIC-LAB-v1", (other,)
+                ))
+                page = render_device(config).decode("utf-8")
+                self.assertIn(f"/run/{matching_run}", page)
+                self.assertNotIn(f"/run/{other_run}", page)
+
+    def test_read_only_server_rejects_device_action(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            config = config_for(Path(tmp))
+            with patch("harness.dashboard.execute_action") as execute:
+                server = make_server(config, 0)
+                worker = threading.Thread(target=server.serve_forever, daemon=True)
+                worker.start()
+                try:
+                    conn = HTTPConnection("127.0.0.1", server.server_port, timeout=3)
+                    conn.request("POST", "/device/action", "kind=activity",
+                                 headers={"Content-Type": "application/x-www-form-urlencoded",
+                                          "Origin": f"http://127.0.0.1:{server.server_port}"})
+                    response = conn.getresponse()
+                    self.assertEqual(response.status, 403)
+                    response.read()
+                    conn.close()
+                    execute.assert_not_called()
+                finally:
+                    server.shutdown()
+                    server.server_close()
+                    worker.join(timeout=2)
+
+    def test_device_post_requires_opt_in_origin_and_csrf(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            config = config_for(Path(tmp))
+            action_result = {"kind": "activity", "target_display": "com.example.harnesslab.MainActivity",
+                             "execution_state": "COMPLETED", "postcondition_observed": True,
+                             "action_id": str(uuid4())}
+            with patch("harness.dashboard.collect_inventory", return_value=inventory_for(config)), \
+                    patch("harness.dashboard.execute_action", return_value=action_result) as execute:
+                server = make_server(config, 0, allow_actions=True)
+                worker = threading.Thread(target=server.serve_forever, daemon=True)
+                worker.start()
+                try:
+                    conn = HTTPConnection("127.0.0.1", server.server_port, timeout=3)
+                    conn.request("GET", "/device")
+                    response = conn.getresponse()
+                    self.assertEqual(response.status, 200)
+                    page = response.read().decode("utf-8")
+                    conn.close()
+                    csrf = re.search(r"name='csrf' value='([^']+)'", page)
+                    self.assertIsNotNone(csrf)
+                    fields = {"kind": "activity", "target": "com.example.harnesslab.MainActivity",
+                              "artifact_sha256": "a" * 64, "csrf": csrf.group(1)}
+
+                    def post(origin: str, token: str, fetch_site: str | None = None) -> tuple[int, str | None]:
+                        fields["csrf"] = token
+                        conn = HTTPConnection("127.0.0.1", server.server_port, timeout=3)
+                        headers = {
+                            "Content-Type": "application/x-www-form-urlencoded", "Origin": origin,
+                        }
+                        if fetch_site:
+                            headers["Sec-Fetch-Site"] = fetch_site
+                        conn.request("POST", "/device/action", urlencode(fields), headers=headers)
+                        response = conn.getresponse()
+                        result = response.status, response.getheader("Location")
+                        response.read()
+                        conn.close()
+                        return result
+
+                    origin = f"http://127.0.0.1:{server.server_port}"
+                    self.assertEqual(post("http://evil.example", csrf.group(1))[0], 403)
+                    self.assertEqual(post("null", csrf.group(1), "cross-site")[0], 403)
+                    self.assertEqual(post(origin, "invalid")[0], 400)
+                    status, receipt_path = post(origin, csrf.group(1))
+                    self.assertEqual(status, 303)
+                    self.assertRegex(receipt_path or "", r"^/device\?receipt=[A-Za-z0-9_-]{24}$")
+                    conn = HTTPConnection("127.0.0.1", server.server_port, timeout=3)
+                    conn.request("GET", receipt_path)
+                    response = conn.getresponse()
+                    self.assertEqual(response.status, 200)
+                    page = response.read().decode("utf-8")
+                    conn.close()
+                    self.assertIn("Last action result", page)
+                    self.assertIn("COMPLETED", page)
+                    status, second_receipt = post("null", csrf.group(1), "same-origin")
+                    self.assertEqual(status, 303)
+                    self.assertNotEqual(second_receipt, receipt_path)
+                    self.assertEqual(execute.call_count, 2)
+                    execute.assert_called_with(config, kind="activity",
+                                               target="com.example.harnesslab.MainActivity",
+                                               expected_artifact_sha256="a" * 64)
+                finally:
+                    server.shutdown()
+                    server.server_close()
+                    worker.join(timeout=2)
 
 
 if __name__ == "__main__":

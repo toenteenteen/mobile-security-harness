@@ -145,7 +145,7 @@ def inspect_apk(path: str | Path) -> ArtifactIdentity:
     pkg = re.search(r"^package: name='([^']+)'(?: versionCode='([^']*)')?(?: versionName='([^']*)')?", badging, re.M)
     if not pkg:
         raise ArtifactError("aapt2 did not report a package name")
-    min_sdk = re.search(r"^sdkVersion:'([^']+)'", badging, re.M)
+    min_sdk = re.search(r"^(?:minSdkVersion|sdkVersion):'([^']+)'", badging, re.M)
     target_sdk = re.search(r"^targetSdkVersion:'([^']+)'", badging, re.M)
     signature = _run([str(signer), "verify", "--print-certs", str(apk)])
     signer_sha256 = _signer_certificate_sha256(signature)

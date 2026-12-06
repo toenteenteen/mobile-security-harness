@@ -64,6 +64,8 @@ TOOL_DEFINITIONS: tuple[dict[str, Any], ...] = (
     {"name": "scope_validate", "description": "Validate the server-bound authorized scope and observed APK identity.", "inputSchema": _schema({})},
     {"name": "catalog_query", "description": "Query the pinned OWASP MASVS catalog; import is not an assessment verdict.", "inputSchema": _schema({"query": {"type": "string", "maxLength": 80}, "limit": {"type": "integer", "minimum": 1, "maximum": 20}})},
     {"name": "artifact_inventory", "description": "Inspect only the APK bound to this server's configured scope.", "inputSchema": _schema({})},
+    {"name": "audit_inventory", "description": "Inspect scoped signed APK declarations and selected ADB device identity; static candidates have no security verdict.", "inputSchema": _schema({})},
+    {"name": "component_action", "description": "Launch one exported declared activity or scope-matched deep link on the verified selected Android device; no security verdict.", "inputSchema": _schema({"kind": {"type": "string", "enum": ["activity", "deeplink"]}, "target": {"type": "string", "minLength": 1, "maxLength": 2048}, "expected_artifact_sha256": {"type": "string", "pattern": "^[a-f0-9]{64}$"}}, ("kind", "target", "expected_artifact_sha256"))},
     {"name": "ui_observe", "description": "Observe only the verified selected Android package on the selected device.", "inputSchema": _schema({})},
     {"name": "ui_action", "description": "Tap one stable selector on the verified foreground package with state and postcondition checks.", "inputSchema": _schema({"selector": {"type": "object", "properties": {key: {"type": "string"} for key in ("resource_id", "text", "content_desc")}, "minProperties": 1, "maxProperties": 1, "additionalProperties": False}, "expected_state": {"type": "string", "pattern": "^[a-f0-9]{16}$"}, "postcondition_text": {"type": "string", "minLength": 1, "maxLength": 120}, "timeout_seconds": {"type": "integer", "minimum": 1, "maximum": 15}}, ("selector", "expected_state", "postcondition_text"))},
     {"name": "workflow_replay", "description": "Replay a registered synthetic lab workflow with selected-device identity checks.", "inputSchema": _schema({"workflow": {"type": "string", "pattern": "^[A-Za-z0-9_-]{1,80}$"}}, ("workflow",))},
@@ -138,7 +140,7 @@ class HarnessTools:
                 "frida_observe": "synthetic_lab_only; live hook not yet validated",
                 "tool_observations": "stored metadata only; no automatic security verdict",
             },
-            "unsupported": ["iOS adapter", "vision/OCR", "generic target app activity discovery", "unrestricted model-generated tests"],
+            "unsupported": ["iOS adapter", "vision/OCR", "unrestricted model-generated tests"],
             "security_verdict": None,
         }
 
@@ -193,6 +195,26 @@ class HarnessTools:
         result = artifact.to_dict()
         result.pop("path", None)
         return {"source_kind": "OBSERVED_ARTIFACT", "artifact": result, "security_verdict": None}
+
+    def _tool_audit_inventory(self, arguments: Any) -> dict:
+        _args(arguments)
+        from .mobile_workbench import collect_inventory
+
+        return collect_inventory(self._scope())
+
+    def _tool_component_action(self, arguments: Any) -> dict:
+        args = _args(arguments, required=("kind", "target", "expected_artifact_sha256"))
+        kind, target, digest = args["kind"], args["target"], args["expected_artifact_sha256"]
+        if not isinstance(kind, str) or kind not in {"activity", "deeplink"}:
+            raise AgentError("kind must be activity or deeplink")
+        if not isinstance(target, str) or not 1 <= len(target) <= 2048:
+            raise AgentError("target must be a string of 1..2048 characters")
+        if not isinstance(digest, str) or not re.fullmatch(r"[a-f0-9]{64}", digest):
+            raise AgentError("expected_artifact_sha256 must be a lowercase SHA-256 digest")
+        from .mobile_workbench import execute_action
+
+        return execute_action(self._scope(), kind=kind, target=target,
+                              expected_artifact_sha256=digest)
 
     def _verified_device(self, config: ScopeConfig) -> tuple[ADBDevice, dict]:
         artifact = inspect_apk(config.artifact_path)

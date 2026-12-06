@@ -5,7 +5,7 @@
   "scope": {
     "kind": "SYNTHETIC_LAB",
     "package_id": "com.example.harnesslab",
-    "artifact_sha256": "56aa17f2f0a11c7099f9616f5e017a62a1893042a86dad410e78ae1e6e035915",
+    "artifact_sha256": "770818d01e9853d3532c408fa0eb8442f7d438da7e08ad089317a291c3507870",
     "feature_inventory": "INCOMPLETE"
   },
   "catalog_sources": [
@@ -63,7 +63,7 @@
       "evidence_ref_id": "LAB-SRC-MAIN",
       "kind": "SOURCE_CONTEXT",
       "path": "lab/android/src/com/example/harnesslab/MainActivity.java",
-      "sha256": "c4f81154581e654cbea7244f72fc3cb74eb926d2bd49561f5a2ccb33045894e4",
+      "sha256": "bc39be7c4e4a630c0079bfa366685511b2eb419d2128f1bf69e9fb91216250fb",
       "review_state": "PROPOSED",
       "note": "Source context for the synthetic log and no-secret actions; not runtime evidence."
     },

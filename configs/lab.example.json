@@ -6,7 +6,7 @@
   "build_variant": "LAB",
   "device_serial": "env:HARNESS_DEVICE_SERIAL",
   "allowed_packages": ["com.example.harnesslab"],
-  "allowed_hosts": [],
+  "allowed_hosts": ["lab.example.invalid"],
   "workflow_path": "../workflows/lab.json",
   "evidence_root": "env:HARNESS_EVIDENCE_ROOT"
 }

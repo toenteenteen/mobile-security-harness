@@ -21,6 +21,14 @@ non-secret `SECURE_ACTION_DONE` control event and updates status to
 used as real credentials. The button's resource IDs are `insecure_button` and
 `secure_button` for stable UI selection.
 
+The same activity declares one lab-only HTTPS deep link:
+`https://lab.example.invalid/harness`. Opening that exact URI with a VIEW
+intent shows `DEEPLINK_OPENED` in the visible status. The `.invalid` host is
+synthetic; the activity does not make a network request or read credentials.
+The example scope allows this host only so the workbench can demonstrate a
+scope-gated deep-link launch on a dedicated lab emulator. The ordinary launcher
+intent still shows `READY` and both log buttons continue to work.
+
 The harness launches the activity with a unique `harness_attempt` string. Each
 log event includes `attempt_id=<harness_attempt>`, so an old event cannot
 satisfy the current attempt's evaluator. The accepted attempt ID contains only

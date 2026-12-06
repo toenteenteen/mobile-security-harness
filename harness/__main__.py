@@ -179,9 +179,11 @@ def _parser() -> argparse.ArgumentParser:
     mcp_serve.add_argument("--allow-private-http", action="store_true", help="Allow HTTP to a non-loopback private IP")
     mcp_serve.add_argument("--appium-url", default="http://127.0.0.1:4723", help="Startup-bound loopback Appium origin")
 
-    dashboard = commands.add_parser("dashboard", help="Serve a read-only local run dashboard")
+    dashboard = commands.add_parser("dashboard", help="Serve the local scoped assessment workbench")
     dashboard.add_argument("--config", required=True, type=Path)
     dashboard.add_argument("--port", type=int, default=8765)
+    dashboard.add_argument("--allow-actions", action="store_true",
+                           help="Enable scope-gated ADB activity and deep-link actions in the local workbench")
 
     return parser
 
@@ -523,7 +525,8 @@ def main(argv: list[str] | None = None) -> int:
         if args.command == "dashboard":
             from .config import load_config
             from .dashboard import serve_dashboard
-            serve_dashboard(load_config(args.config, require_artifact=False), port=args.port)
+            serve_dashboard(load_config(args.config, require_artifact=args.allow_actions),
+                            port=args.port, allow_actions=args.allow_actions)
             return 0
         raise ValueError("Unsupported command")
     except Exception as exc:

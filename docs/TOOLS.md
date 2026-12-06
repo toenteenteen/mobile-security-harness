@@ -2,7 +2,8 @@
 
 The `tools` CLI keeps MobSF, Appium, and Frida behind the same selected scope
 and records bounded metadata under `<evidence_root>/tool-observations/`.
-The read-only dashboard shows those records separately from assessment runs.
+The dashboard shows those records separately from assessment runs. Its optional
+device-action mode does not turn tool observations into verdicts.
 Scanner findings and runtime observations have `security_verdict: null`; they
 do not change a report gate. Claude Code and Claude Desktop can use the same
 integrations through the [scope-bound MCP server](CLAUDE.md).

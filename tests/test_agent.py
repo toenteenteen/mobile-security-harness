@@ -73,7 +73,11 @@ class AgentTests(unittest.TestCase):
             tools.call("ui_action", {"selector": {"text": "OK"}, "unexpected": "x"})
         with self.assertRaisesRegex(AgentError, "limit"):
             tools.call("catalog_query", {"limit": True})
-        self.assertEqual(len(tools.list_tools()), 14)
+        self.assertEqual(len(tools.list_tools()), 16)
+        with self.assertRaisesRegex(AgentError, "unknown"):
+            tools.call("audit_inventory", {"package": "com.outside.example"})
+        with self.assertRaisesRegex(AgentError, "kind"):
+            tools.call("component_action", {"kind": "shell", "target": "id", "expected_artifact_sha256": "a" * 64})
         with self.assertRaisesRegex(AgentError, "MobSF upload is disabled"):
             tools.call("mobsf_scan", {})
         with self.assertRaisesRegex(AgentError, "unknown"):

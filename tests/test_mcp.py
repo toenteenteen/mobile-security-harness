@@ -27,7 +27,7 @@ class MCPTests(unittest.TestCase):
         self.assertEqual(hello["result"]["protocolVersion"], "2025-11-25")
         self.assertIsNone(server.handle({"jsonrpc": "2.0", "method": "notifications/initialized"}))
         listed = server.handle(request(3, "tools/list"))["result"]["tools"]
-        self.assertEqual(len(listed), 14)
+        self.assertEqual(len(listed), 16)
         self.assertTrue({"tool_observations", "mobsf_scan", "frida_observe", "appium_observe"}
                         <= {tool["name"] for tool in listed})
         self.assertTrue(all(tool["inputSchema"]["additionalProperties"] is False for tool in listed))
@@ -70,7 +70,7 @@ class MCPTests(unittest.TestCase):
         self.assertEqual(process.returncode, 0, process.stderr.decode(errors="replace"))
         responses = [json.loads(line) for line in process.stdout.splitlines()]
         self.assertEqual(len(responses), 2)
-        self.assertEqual(len(responses[1]["result"]["tools"]), 14)
+        self.assertEqual(len(responses[1]["result"]["tools"]), 16)
 
 
 if __name__ == "__main__":

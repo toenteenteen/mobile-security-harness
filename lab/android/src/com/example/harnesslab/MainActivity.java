@@ -1,6 +1,7 @@
 package com.example.harnesslab;
 
 import android.app.Activity;
+import android.content.Intent;
 import android.os.Bundle;
 import android.util.Log;
 import android.view.View;
@@ -11,6 +12,7 @@ import android.widget.TextView;
 /** Synthetic-only lab activity. Never use real credentials here. */
 public final class MainActivity extends Activity {
     public static final String LOG_TAG = "HarnessLab";
+    private static final String LAB_DEEP_LINK = "https://lab.example.invalid/harness";
     private TextView status;
     private String attemptId;
 
@@ -32,7 +34,7 @@ public final class MainActivity extends Activity {
 
         status = new TextView(this);
         status.setId(R.id.status_text);
-        status.setText("READY");
+        status.setText(isLabDeepLink(getIntent()) ? "DEEPLINK_OPENED" : "READY");
         status.setTextSize(20);
         layout.addView(status);
 
@@ -61,5 +63,20 @@ public final class MainActivity extends Activity {
         });
         layout.addView(secure);
         setContentView(layout);
+    }
+
+    @Override
+    protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        setIntent(intent);
+        if (isLabDeepLink(intent) && status != null) {
+            status.setText("DEEPLINK_OPENED");
+        }
+    }
+
+    private static boolean isLabDeepLink(Intent intent) {
+        return intent != null && Intent.ACTION_VIEW.equals(intent.getAction())
+                && intent.getData() != null
+                && LAB_DEEP_LINK.equals(intent.getData().toString());
     }
 }

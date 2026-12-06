@@ -120,11 +120,14 @@ the local process and deliberately added the same startup opt-in flags.
 
 ## What Claude can do
 
-The scoped MCP registry exposes 14 typed tools: the earlier capability and
-scope checks, catalog queries, APK metadata, bounded lab UI actions and
-workflow replay, registered synthetic tests, evidence metadata, and run
-comparison, plus `tool_observations`, `mobsf_scan`, `frida_observe`, and
-`appium_observe`. `tool_observations` reads sanitized metadata only. The
+The scoped MCP registry exposes 16 typed tools: capability and scope checks,
+catalog queries, signed APK and ADB inventory, bounded component and lab UI
+actions, workflow replay, registered synthetic tests, evidence metadata, run
+comparison, `tool_observations`, `mobsf_scan`, `frida_observe`, and
+`appium_observe`. `audit_inventory` returns observed manifest and device facts;
+`component_action` launches only a declared exported activity or an approved
+deep link on the verified selected device, without issuing a security verdict.
+`tool_observations` reads sanitized metadata only. The
 MobSF action needs the explicit startup opt-in above; Frida and Appium actions
 remain synthetic-lab-only observations with null security verdicts. Live
 actions require the selected signed APK, installed-app identity, unlocked
@@ -139,6 +142,14 @@ assessment confirms it. Keep a private MobSF API key in an environment
 variable; do not place it in a prompt, Claude tool arguments, or a committed
 config. An APK upload requires an explicit server-side opt-in.
 
+The local browser dashboard is the visual workbench; MCP stdio itself does not
+provide a screen. Open the dashboard's Device page for the same scoped inventory
+and use `--allow-actions` only for the dedicated test device. Enter target test
+account credentials directly in the app on that device, or use a separately
+approved local secret-store workflow. Claude receives only sanitized result
+metadata; do not place account credentials in `component_action` URLs or tool
+arguments.
+
 This local stdio server is available to Claude running on the same computer.
 It is not a remote connector for claude.ai or a mobile Claude session.
 
@@ -147,6 +158,6 @@ It is not a remote connector for claude.ai or a mobile Claude session.
 On the Windows development host, Claude Code 2.1.201 reported this harness as
 `Connected` using an isolated temporary Claude configuration and the
 scope-bound stdio command. Four MCP protocol tests passed, covering
-initialization, the 14-tool listing, a typed call, and subprocess transport.
+initialization, the 16-tool listing, a typed call, and subprocess transport.
 No Claude Desktop connection, Mac Claude runtime, live MobSF service, or
 target-app test has been observed.

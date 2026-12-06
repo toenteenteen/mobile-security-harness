@@ -1,23 +1,27 @@
-"""Read-only loopback dashboard over revalidated, stored assessment runs.
+"""Loopback workbench over revalidated runs and scoped device inspection.
 
 The server renders fresh report data from frozen plans and managed evidence on
-each request. It never serves raw captures or trusts a previously written HTML
-or JSON report as a current security verdict.
+each request. Device actions require an explicit startup option and per-request
+scope and origin checks. Raw captures are never served.
 """
 
 from __future__ import annotations
 
 from html import escape
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+import hmac
 from pathlib import Path
 import re
+import secrets
 import sqlite3
+from threading import Lock
 from urllib.parse import parse_qs, urlsplit
 
 from .config import ScopeConfig
 from .coverage import AssessmentPlan
 from .evaluation import AttemptStore
-from .evidence import EvidenceStore
+from .evidence import EvidenceStore, redact_text
+from .mobile_workbench import collect_inventory, execute_action
 from .reports import build_report, gate_status
 from .runner import RunError, load_plan
 from .tool_observations import list_tool_observations
@@ -26,6 +30,8 @@ from .tool_observations import list_tool_observations
 RUN_ID = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")
 EVIDENCE_ID = re.compile(r"^[0-9a-f]{32}$")
 MAX_RUNS = 50
+MAX_FORM_BYTES = 4096
+MAX_VISIBLE_PERMISSIONS = 300
 
 
 class DashboardError(ValueError):
@@ -78,6 +84,7 @@ body{margin:0;background:var(--bg);color:var(--text);font:15px/1.55 system-ui,-a
 a{color:var(--aqua);text-underline-offset:3px}
 a:hover{color:#b2f4e9}
 a:focus-visible{outline:3px solid var(--amber);outline-offset:4px;border-radius:2px}
+button:focus-visible{outline:3px solid var(--amber);outline-offset:3px}
 code,.mono{font-family:ui-monospace,SFMono-Regular,Consolas,"Liberation Mono",monospace;overflow-wrap:anywhere}
 code{font-size:.9em}
 .skip{position:absolute;left:16px;top:-60px;z-index:5;background:var(--aqua);color:#08201e;padding:8px 12px}
@@ -122,6 +129,7 @@ table{width:100%;border-collapse:collapse;text-align:left}caption.sr-only{positi
 th,td{padding:14px 16px;border-bottom:1px solid var(--line);vertical-align:top}th{background:#162630;color:#b3cbd0;font:700 .69rem ui-monospace,SFMono-Regular,monospace;letter-spacing:.1em;text-transform:uppercase;white-space:nowrap}
 tr:last-child td{border-bottom:0}tbody tr:hover{background:#172933}.run-table{min-width:760px}.unit-table{min-width:710px}
 .run-cell{min-width:290px}.run-cell a{font-weight:700}.run-cell small,.subline{display:block;margin-top:4px;color:var(--muted);font-size:.73rem}
+.unit-table{min-width:1050px}.unit-table details{min-width:260px}.unit-table summary{cursor:pointer;color:var(--aqua);font-weight:700}
 .unit-cell{min-width:300px;max-width:620px}.number{font:700 .95rem ui-monospace,SFMono-Regular,monospace;font-variant-numeric:tabular-nums}
 .pill{display:inline-block;white-space:nowrap;border-radius:3px;padding:4px 7px;font:700 .68rem ui-monospace,SFMono-Regular,monospace;letter-spacing:.035em;text-transform:uppercase}
 .pill--pass{color:#c6f7d9;background:#214537}.pill--fail{color:#ffd0ca;background:#4b2b30}.pill--hold{color:#f7d8a2;background:#493b2a}.pill--neutral{color:#d1dfe2;background:#2b3a43}
@@ -136,13 +144,34 @@ tr:last-child td{border-bottom:0}tbody tr:hover{background:#172933}.run-table{mi
 .evidence-list a{font-family:ui-monospace,SFMono-Regular,Consolas,monospace;overflow-wrap:anywhere}
 .metadata{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:0;margin:0}.metadata div{padding:14px 18px;border-top:1px solid var(--line);min-width:0}.metadata dt{font:.7rem ui-monospace,SFMono-Regular,monospace;color:var(--muted);letter-spacing:.06em;text-transform:uppercase}.metadata dd{margin:5px 0 0;overflow-wrap:anywhere}
 .footer{border-top:1px solid var(--line);margin-top:36px;padding-top:15px;color:var(--muted);font-size:.76rem}
+.inventory-grid{display:grid;grid-template-columns:minmax(0,1.45fr) minmax(280px,.8fr);gap:16px}
+.inventory-stack{display:grid;gap:16px;align-content:start}.inventory-list{list-style:none;margin:0;padding:0}
+.inventory-list li{padding:13px 0;border-top:1px solid var(--line);overflow-wrap:anywhere}.inventory-list li:first-child{border-top:0}
+.inventory-list strong{display:block;font-size:.88rem}.inventory-list small{display:block;color:var(--muted);margin-top:4px;font-size:.75rem}
+.inventory-item{display:flex;gap:12px;justify-content:space-between;align-items:start}.inventory-item>div{min-width:0}
+.action-form{flex:none;margin:0}.action-form input{display:none}
+.action-button{border:1px solid #69b9aa;background:#244941;color:#e7fff7;padding:7px 10px;border-radius:4px;font:700 .75rem system-ui,sans-serif;cursor:pointer}
+.action-button:hover{background:#306354}.action-button:disabled{opacity:.5;cursor:not-allowed}
+.inventory-meta{font:.72rem ui-monospace,SFMono-Regular,monospace;color:var(--muted);overflow-wrap:anywhere}
+.status-strip{display:flex;gap:10px;align-items:center;flex-wrap:wrap;background:#162630;border:1px solid var(--line);padding:12px 16px;margin-bottom:16px}
+.status-strip strong{font-size:.85rem}.status-strip .spacer{flex:1}
+.signal{border-left:3px solid var(--amber);background:#2d281e;padding:10px 12px;color:#f2dfb9;font-size:.82rem}
+.action-result{border-color:#4d7466}.action-result .panel-head{border-color:#4d7466}
+.section-jump{display:flex;gap:10px;flex-wrap:wrap;font-size:.8rem;margin:0 0 18px}
+.section-jump a{padding:5px 9px;border:1px solid var(--line);border-radius:4px;text-decoration:none}
 @media(max-width:900px){.lead-grid,.triage-grid{grid-template-columns:1fr}.flow{grid-template-columns:repeat(2,minmax(0,1fr))}.flow-step:nth-child(2){border-right:0}.flow-step:nth-child(-n+2){border-bottom:1px solid var(--line)}}
-@media(max-width:600px){.shell{padding:0 14px 30px}.masthead{min-height:65px;gap:9px;flex-wrap:wrap;padding:10px 0}.brand{font-size:.72rem}.brand small{font-size:.55rem}.mode{font-size:.55rem;padding:5px;margin-left:auto}.masthead nav{order:3;width:100%;margin-left:0}.masthead nav a{padding:5px 9px}.intro{display:block;padding:26px 0 18px}.context{text-align:left;margin-top:10px}.flow{grid-template-columns:1fr}.flow-step{border-right:0;border-bottom:1px solid var(--line)}.flow-step:last-child{border-bottom:0}.flow-step:nth-child(2){border-bottom:1px solid var(--line)}.facts,.metadata,.record-grid{grid-template-columns:1fr}.section-head{align-items:start;flex-direction:column}.filter{width:100%;justify-content:space-between}.filter a{padding:6px 8px}.panel-body{padding:16px}}
+@media(max-width:900px){.inventory-grid{grid-template-columns:1fr}}
+@media(max-width:600px){.shell{padding:0 14px 30px}.masthead{min-height:65px;gap:9px;flex-wrap:wrap;padding:10px 0}.brand{font-size:.72rem}.brand small{font-size:.55rem}.mode{font-size:.55rem;padding:5px;margin-left:auto}.masthead nav{order:3;width:100%;margin-left:0}.masthead nav a{padding:5px 9px}.intro{display:block;padding:26px 0 18px}.context{text-align:left;margin-top:10px}.flow{grid-template-columns:1fr}.flow-step{border-right:0;border-bottom:1px solid var(--line)}.flow-step:last-child{border-bottom:0}.flow-step:nth-child(2){border-bottom:1px solid var(--line)}.facts,.metadata,.record-grid{grid-template-columns:1fr}.section-head{align-items:start;flex-direction:column}.filter{width:100%;justify-content:space-between}.filter a{padding:6px 8px}.panel-body{padding:16px}.inventory-item{display:block}.action-form{margin-top:9px}}
 @media(prefers-reduced-motion:reduce){html{scroll-behavior:auto}}
 """
 
 
-def _layout(title: str, body: str) -> bytes:
+def _layout(title: str, body: str, *, active: str = "runs", allow_actions: bool = False) -> bytes:
+    nav = (
+        f"<a href='/'{' aria-current=page' if active == 'runs' else ''}>Runs</a>"
+        f"<a href='/device'{' aria-current=page' if active == 'device' else ''}>Device &amp; app</a>"
+    )
+    mode = "LOCAL · SCOPED ACTIONS" if allow_actions else "LOCAL · READ ONLY"
     html = (
         "<!doctype html><html lang='en'><head><meta charset='utf-8'>"
         "<meta name='viewport' content='width=device-width,initial-scale=1'>"
@@ -150,8 +179,8 @@ def _layout(title: str, body: str) -> bytes:
         "<a class='skip' href='#main'>Skip to content</a><div class='shell'>"
         "<header class='masthead'><a class='brand' href='/' aria-label='Mobile Security Harness runs'>"
         "<span class='brand-mark' aria-hidden='true'>◇</span><span>MOBILE HARNESS<small>SECURITY WORKBENCH</small></span></a>"
-        "<nav aria-label='Primary'><a href='/' aria-current='page'>Runs</a></nav>"
-        "<span class='mode'>LOCAL · READ ONLY</span></header><main id='main'>"
+        f"<nav aria-label='Primary'>{nav}</nav>"
+        f"<span class='mode'>{mode}</span></header><main id='main'>"
         + body +
         "</main><footer class='footer'>Current views are rebuilt from managed evidence. "
         "This local workbench is not a MASVS signoff.</footer></div></body></html>"
@@ -291,6 +320,415 @@ def _tool_observations_panel(config: ScopeConfig) -> str:
     )
 
 
+def _display(value: object, *, limit: int = 240) -> str:
+    """Bound and escape collector text before rendering it in the workbench."""
+    result = redact_text(str(value))
+    return _h(result[:limit] + ("…" if len(result) > limit else ""))
+
+
+def _entries(value: object, *, limit: int = 200) -> list[dict]:
+    return [item for item in value[:limit] if isinstance(item, dict)] if isinstance(value, list) else []
+
+
+def _facts(fields: tuple[tuple[str, object], ...]) -> str:
+    return "<dl class='facts'>" + "".join(
+        f"<div><dt>{_h(label)}</dt><dd><code>{_display(value)}</code></dd></div>"
+        for label, value in fields
+    ) + "</dl>"
+
+
+def _action_form(kind: str, target: str, digest: str, csrf_token: str | None,
+                 *, enabled: bool, label: str) -> str:
+    if not enabled or not csrf_token:
+        return "<span class='inventory-meta'>Action unavailable</span>"
+    return (
+        "<form class='action-form' method='post' action='/device/action'>"
+        f"<input type='hidden' name='kind' value='{_h(kind)}'>"
+        f"<input type='hidden' name='target' value='{_h(target)}'>"
+        f"<input type='hidden' name='artifact_sha256' value='{_h(digest)}'>"
+        f"<input type='hidden' name='csrf' value='{_h(csrf_token)}'>"
+        f"<button class='action-button' type='submit'>{_h(label)}</button></form>"
+    )
+
+
+def _intent_filter_omissions(intent: dict) -> str:
+    notes: list[str] = []
+    for key, label in (("actions_truncated", "action"),
+                       ("categories_truncated", "category")):
+        count = intent.get(key)
+        if type(count) is int and count > 0:
+            notes.append(f"{count} additional {label}(s) omitted")
+    if intent.get("data_truncated") is True:
+        notes.append("Data declarations truncated")
+    return "<small class='hold-text'>" + _h(" · ".join(notes)) + "</small>" if notes else ""
+
+
+def _device_connection(inventory: dict, *, allow_actions: bool) -> str:
+    device = inventory.get("device") if isinstance(inventory.get("device"), dict) else {}
+    state = str(device.get("state", "UNAVAILABLE"))
+    kind = "pass" if state == "VERIFIED" else "hold"
+    identity = device.get("installed_identity")
+    identity_note = ("Installed app identity verified" if isinstance(identity, dict)
+                     and identity.get("verified") is True else "Installed app identity unavailable")
+    return (
+        "<div class='status-strip' aria-label='Device connection'>"
+        f"{_pill(state, kind)}<strong>{_display(device.get('serial', inventory.get('package_id', 'No device')))}</strong>"
+        f"<span class='hint'>{_h(identity_note)}</span><span class='spacer'></span>"
+        f"{_pill('ACTIONS ENABLED' if allow_actions else 'ACTIONS OFF', 'hold' if allow_actions else 'neutral')}"
+        "</div>"
+    )
+
+
+def _component_panel(title: str, anchor: str, rows: list[dict], *, kind: str,
+                     digest: str, csrf_token: str | None, actions_enabled: bool) -> str:
+    items: list[str] = []
+    for item in rows:
+        name = str(item.get("name", ""))
+        if not name:
+            continue
+        export_state = item.get("exported")
+        exported = export_state is True
+        export_label = ("Exported" if export_state is True else "Not exported"
+                        if export_state is False else "Unknown/implicit — review effective OS state")
+        permission = item.get("permission") or "No component permission declared"
+        filters = item.get("intent_filters")
+        filter_count = len(filters) if isinstance(filters, list) else 0
+        omitted = item.get("intent_filters_truncated")
+        omitted_count = omitted if type(omitted) is int and omitted > 0 else 0
+        filter_items = "".join(
+            "<li><small>Actions: " + _display(", ".join(map(str, intent.get("actions", []))) or "—")
+            + " · Categories: " + _display(", ".join(map(str, intent.get("categories", []))) or "—")
+            + "</small><small>Data: "
+            + _display(", ".join(", ".join(f"{key}={value}" for key, value in data.items())
+                                   for data in intent.get("data", []) if isinstance(data, dict)) or "—")
+            + "</small>" + _intent_filter_omissions(intent) + "</li>"
+            for intent in filters if isinstance(intent, dict)
+        ) if isinstance(filters, list) else ""
+        launchable = item.get("launchable") is True
+        meta = f"{export_label} · {permission}"
+        if kind == "activity":
+            meta += f" · {filter_count} intent filter(s)"
+        omitted_note = (f"<p class='signal'>{omitted_count} additional intent filter(s) "
+                        "omitted by collector.</p>" if omitted_count else "")
+        action = (_action_form("activity", name, digest, csrf_token,
+                               enabled=actions_enabled and exported and launchable,
+                               label="Launch activity") if kind == "activity" else "")
+        provider_metadata = (
+            "<small>Authorities: <code>" + _display(item.get("authorities") or "Not declared")
+            + "</code> · Read permission: <code>" + _display(item.get("read_permission") or "Not declared")
+            + "</code> · Write permission: <code>" + _display(item.get("write_permission") or "Not declared")
+            + "</code></small>"
+            if kind == "providers" else ""
+        )
+        items.append(
+            "<li class='inventory-item'><div>"
+            f"<strong><code>{_display(name)}</code></strong>"
+            f"<small>{_display(meta)}</small>"
+            + provider_metadata
+            + (f"<details><summary>Intent filters</summary><ul class='inventory-list'>{filter_items}</ul>"
+               f"{omitted_note}</details>" if filter_items or omitted_note else "")
+            + f"</div>{action}</li>"
+        )
+    content = "<ul class='inventory-list'>" + "".join(items) + "</ul>" if items else "<p class='hint'>None declared in the APK manifest.</p>"
+    return (
+        f"<section class='panel' id='{anchor}' aria-labelledby='{anchor}-title'>"
+        f"<div class='panel-head'><h2 id='{anchor}-title'>{_h(title)}</h2>"
+        f"<small>{len(items)} declared</small></div><div class='panel-body'>{content}</div></section>"
+    )
+
+
+def _concrete_deep_link(item: dict) -> str | None:
+    if item.get("action_allowed") is not True:
+        return None
+    scheme, host = str(item.get("scheme", "")), str(item.get("host", ""))
+    path = str(item.get("path") or item.get("path_prefix") or "/")
+    if scheme not in {"http", "https"} or not host or not path.startswith("/"):
+        return None
+    if any(char in scheme + host + path for char in "*{}?# "):
+        return None
+    port = item.get("port")
+    if port is not None and (type(port) is not int or not 1 <= port <= 65535):
+        return None
+    target = f"{scheme}://{host}{':' + str(port) if port else ''}{path}"
+    parts = urlsplit(target)
+    if parts.hostname != host or parts.username or parts.password or parts.port != port:
+        return None
+    return target
+
+
+def _deep_links_panel(rows: list[dict], digest: str, csrf_token: str | None,
+                      *, actions_enabled: bool) -> str:
+    items: list[str] = []
+    for item in rows:
+        target = _concrete_deep_link(item)
+        pattern = item.get("uri_pattern") or target or "No concrete URL"
+        activity = item.get("activity") or "Activity unavailable"
+        action = _action_form("deeplink", target or "", digest, csrf_token,
+                              enabled=actions_enabled and target is not None,
+                              label="Open deep link")
+        items.append(
+            "<li class='inventory-item'><div>"
+            f"<strong><code>{_display(pattern)}</code></strong>"
+            f"<small>Activity <code>{_display(activity)}</code> · "
+            f"{'Concrete scoped URL' if target else 'Review declaration before use'}</small>"
+            f"</div>{action}</li>"
+        )
+    content = "<ul class='inventory-list'>" + "".join(items) + "</ul>" if items else "<p class='hint'>No HTTP(S) deep links declared.</p>"
+    return (
+        "<section class='panel' id='deep-links' aria-labelledby='deep-links-title'>"
+        "<div class='panel-head'><h2 id='deep-links-title'>Deep links</h2>"
+        f"<small>{len(items)} declared</small></div><div class='panel-body'>{content}</div></section>"
+    )
+
+
+def _permissions_panel(rows: list[dict], grants: object) -> str:
+    grant_map = {item["name"]: item.get("granted")
+                 for item in _entries(grants, limit=MAX_VISIBLE_PERMISSIONS)
+                 if isinstance(item.get("name"), str)}
+    items = "".join(
+        "<li><strong><code>" + _display(item.get("name", "")) + "</code></strong>"
+        + (f"<small>Maximum SDK {_display(item['max_sdk_version'])}</small>" if item.get("max_sdk_version") is not None else "")
+        + ("<small>Runtime grant: " + ("Granted" if grant_map[item["name"]] is True else
+            "Denied" if grant_map[item["name"]] is False else "Unavailable") + "</small>"
+           if item["name"] in grant_map else "<small>Runtime grant: Unavailable</small>")
+        + "</li>"
+        for item in rows if item.get("name")
+    )
+    return (
+        "<section class='panel' id='permissions' aria-labelledby='permissions-title'>"
+        "<div class='panel-head'><h2 id='permissions-title'>Requested permissions</h2>"
+        f"<small>{len(rows)} manifest entries</small></div><div class='panel-body'>"
+        "<p class='hint'>Declared by the APK; a declaration does not prove runtime grant or use.</p>"
+        + (f"<ul class='inventory-list'>{items}</ul>" if items else "<p class='hint'>No requested permissions found.</p>")
+        + "</div></section>"
+    )
+
+
+def _manifest_security_panel(inventory: dict) -> str:
+    flags = inventory.get("application_flags")
+    truncation = inventory.get("truncation")
+    flag_rows: list[tuple[str, object]] = []
+    if isinstance(flags, dict):
+        for name, value in sorted(flags.items())[:30]:
+            if not isinstance(value, dict):
+                continue
+            observed = value.get("observed")
+            explicit = value.get("explicit")
+            flag_rows.append((str(name),
+                              f"observed={observed if observed is not None else 'Unknown'}; "
+                              f"explicit={explicit if explicit is not None else 'Unknown'}"))
+    fields = (("Network security config declared",
+               inventory.get("network_security_config_declared", "Unknown")), *flag_rows)
+    if isinstance(truncation, dict) and type(truncation.get("deep_link_combinations_checked")) is int:
+        fields += (("Deep-link combinations checked",
+                    truncation["deep_link_combinations_checked"]),)
+    return (
+        "<section class='panel' id='manifest-security' aria-labelledby='manifest-security-title'>"
+        "<div class='panel-head'><h2 id='manifest-security-title'>Manifest security declarations</h2>"
+        "<small>Compiled APK only</small></div><div class='panel-body'>"
+        "<p class='hint'>These are compiled declarations, not effective runtime behavior or a verdict. "
+        "Network security config presence does not describe its contents.</p>"
+        f"{_facts(fields)}</div></section>"
+    )
+
+
+def _action_result_panel(result: dict | None) -> str:
+    if not isinstance(result, dict):
+        return ""
+    state = str(result.get("execution_state", "UNKNOWN"))
+    fields = (
+        ("Action", result.get("kind", "—")),
+        ("Target", result.get("target_display", "—")),
+        ("Execution", state),
+        ("Package", result.get("package_id", "—")),
+        ("Device", result.get("device_serial", "—")),
+        ("APK SHA-256", result.get("artifact_sha256", "—")),
+        ("Foreground before", result.get("foreground_before", "—")),
+        ("Foreground after", result.get("foreground_after", "—")),
+        ("Android-reported activity", result.get("intent_resolution", "—")),
+        ("Dispatch and app foreground observed", result.get("postcondition_observed", "—")),
+        ("Started", result.get("started_at_utc", "—")),
+        ("Finished", result.get("completed_at_utc", "—")),
+        ("Action ID", result.get("action_id", "—")),
+    )
+    return (
+        "<section class='section panel action-result' aria-labelledby='action-result-title'>"
+        "<div class='panel-head'><h2 id='action-result-title'>Last action result</h2>"
+        f"<small>{_display(state)}</small></div><div class='panel-body'>"
+        "<p class='hint'>This is an ADB observation, not a vulnerability verdict. Refreshing this receipt does not repeat the action.</p>"
+        f"{_facts(fields)}</div></section>"
+    )
+
+
+def _latest_harness_panel(config: ScopeConfig, artifact_sha256: str) -> str:
+    for run_id in list_run_ids(config):
+        try:
+            report, plan = _load_report_and_plan(config, run_id)
+        except (OSError, ValueError, KeyError, TypeError, RunError, sqlite3.Error):
+            continue
+        if not plan.units or any(
+            unit.package_id != config.package_id or
+            unit.artifact_sha256 != artifact_sha256 or
+            unit.device_serial not in {None, config.device_serial}
+            for unit in plan.units
+        ):
+            continue
+        gate = gate_status(report)
+        counts = report["coverage"]["counts"]
+        return (
+            "<section class='panel' id='harness-status' aria-labelledby='harness-status-title'>"
+            "<div class='panel-head'><h2 id='harness-status-title'>Harness status</h2>"
+            f"<small>Latest available run</small></div><div class='panel-body'>"
+            f"{_pill('READY' if gate['ready'] else 'NOT READY', 'pass' if gate['ready'] else 'fail')}"
+            f"<p class='hint'>{_h(counts['verified_outcomes'])} / {_h(counts['required_execution_units'])} outcomes verified; "
+            f"{_h(counts['failing_outcomes'])} failing, {_h(counts['blocked_units'])} blocked, "
+            f"{_h(counts['not_run_units'])} not run.</p>"
+            f"<p><a href='/run/{run_id}'>Open findings and reproduction context →</a></p>"
+            "</div></section>"
+        )
+    return (
+        "<section class='panel' id='harness-status' aria-labelledby='harness-status-title'>"
+        "<div class='panel-head'><h2 id='harness-status-title'>Harness status</h2>"
+        "<small>No available run</small></div><div class='panel-body'>"
+        "<p class='hint'>No revalidated run matches this package, APK digest, and selected device.</p>"
+        "</div></section>"
+    )
+
+
+def render_device(config: ScopeConfig, *, allow_actions: bool = False,
+                  csrf_token: str | None = None, action_result: dict | None = None) -> bytes:
+    """Render live, bounded inventory and optional scope-gated ADB controls."""
+    try:
+        inventory = collect_inventory(config, include_device=True)
+    except (OSError, ValueError, RuntimeError):
+        body = (
+            "<div class='intro'><div><div class='eyebrow'>Scoped app / live inspection</div>"
+            "<h1>Device &amp; app inventory</h1>"
+            "<p class='lede'>Inventory is unavailable for this configuration.</p></div></div>"
+            "<section class='panel warning'><div class='panel-head'><h2>Inventory unavailable</h2></div>"
+            "<div class='panel-body'><p>Build or select the authorized signed APK, check Android SDK tools, "
+            "and verify the configured package before refreshing.</p></div></section>"
+        )
+        return _layout("Device & app inventory", body, active="device", allow_actions=allow_actions)
+    artifact = inventory.get("artifact") if isinstance(inventory.get("artifact"), dict) else {}
+    device = inventory.get("device") if isinstance(inventory.get("device"), dict) else {}
+    components = inventory.get("components") if isinstance(inventory.get("components"), dict) else {}
+    provenance = inventory.get("provenance") if isinstance(inventory.get("provenance"), dict) else {}
+    truncation = inventory.get("truncation") if isinstance(inventory.get("truncation"), dict) else {}
+    obfuscation = inventory.get("obfuscation") if isinstance(inventory.get("obfuscation"), dict) else {}
+    digest = str(artifact.get("sha256", ""))
+    actions_enabled = allow_actions and device.get("state") == "VERIFIED" and bool(csrf_token)
+    artifact_facts = (
+        ("Package", inventory.get("package_id", config.package_id)),
+        ("APK SHA-256", digest or "Unavailable"),
+        ("Version", artifact.get("version_name", "Unavailable")),
+        ("Version code", artifact.get("version_code", "Unavailable")),
+        ("Min / target SDK", f"{artifact.get('min_sdk', '—')} / {artifact.get('target_sdk', '—')}"),
+        ("Signer SHA-256", artifact.get("signer_sha256", "Unavailable")),
+        ("Signature verified", artifact.get("signature_verified", False)),
+        ("Manifest collector", provenance.get("manifest_collector", "Unavailable")),
+        ("Manifest SHA-256", provenance.get("manifest_sha256", "Unavailable")),
+    )
+    device_facts = (
+        ("Serial", device.get("serial", config.device_serial)),
+        ("State", device.get("state", "UNAVAILABLE")),
+        ("Model", device.get("model", "Unavailable")),
+        ("API level", device.get("api_level", "Unavailable")),
+        ("Installed APK SHA-256", device.get("installed_identity", {}).get("observed_sha256", "Unavailable")
+         if isinstance(device.get("installed_identity"), dict) else "Unavailable"),
+        ("Reason", device.get("reason", "—")),
+    )
+    obf_state = str(obfuscation.get("state", "UNKNOWN"))
+    signals = obfuscation.get("signals") if isinstance(obfuscation.get("signals"), list) else []
+    signals_html = "".join(f"<li>{_display(item)}</li>" for item in signals[:20])
+    candidates = _entries(inventory.get("candidates"))
+    candidate_html = "".join(
+        "<li><span class='label'>Review candidate · " + _display(item.get("source", "inventory")) + "</span>"
+        + f"<strong>{_display(item.get('title', 'Untitled'))}</strong>"
+        + (f"<small>Component: <code>{_display(item['component'])}</code></small>"
+           if item.get("component") else "")
+        + f"<small>{_display(item.get('reason', 'No rationale'))}</small></li>"
+        for item in candidates
+    )
+    omitted_categories = {"activities", "services", "receivers", "providers",
+                          "permissions", "deep_links"}
+    clipped = [(key, value) for key, value in truncation.items()
+               if key in omitted_categories and type(value) is int and value > 0]
+    incomplete_deep_links = truncation.get("deep_links_incomplete") is True
+    deep_link_lower_bound = truncation.get("deep_links_omitted_at_least")
+    truncation_notice = (
+        "<p class='signal'>"
+        + ("Deep-link inventory incomplete. " if incomplete_deep_links else "")
+        + (f"At least {deep_link_lower_bound} additional deep link(s) omitted. "
+           if type(deep_link_lower_bound) is int and deep_link_lower_bound > 0 else "")
+        + ("Collector limits omitted " + _display(", ".join(f"{key}: {value}" for key, value in clipped))
+           + " additional entries. " if clipped else "")
+        + "This inventory is partial.</p>"
+        if clipped or incomplete_deep_links or type(deep_link_lower_bound) is int and deep_link_lower_bound > 0 else ""
+    )
+    body = (
+        "<div class='intro'><div><div class='eyebrow'>Scoped app / live inspection</div>"
+        "<h1>Device &amp; app inventory</h1>"
+        "<p class='lede'>Manifest facts, selected ADB identity, and bounded review candidates. "
+        "Only harness runs can establish PASS or FAIL.</p></div>"
+        f"<div class='context'>{_display(config.scope_id)}<br>{_display(inventory.get('collected_at_utc', 'Time unavailable'))}</div></div>"
+        + _device_connection(inventory, allow_actions=allow_actions)
+        + truncation_notice
+        + "<nav class='section-jump' aria-label='Inventory sections'>"
+        "<a href='#activities'>Activities</a><a href='#deep-links'>Deep links</a>"
+        "<a href='#permissions'>Permissions</a><a href='#other-components'>Components</a>"
+        "<a href='#manifest-security'>Manifest security</a><a href='#signals'>Signals</a>"
+        "<a href='#harness-status'>Harness status</a></nav>"
+        + _action_result_panel(action_result)
+        + "<div class='lead-grid'>"
+        "<section class='panel' aria-labelledby='artifact-title'><div class='panel-head'>"
+        "<h2 id='artifact-title'>APK provenance</h2><small>Selected local artifact</small></div>"
+        f"<div class='panel-body'>{_facts(artifact_facts)}</div></section>"
+        "<section class='panel' aria-labelledby='device-title'><div class='panel-head'>"
+        "<h2 id='device-title'>ADB device</h2><small>Observed now</small></div>"
+        f"<div class='panel-body'>{_facts(device_facts)}</div></section></div>"
+        "<div class='inventory-grid'><div class='inventory-stack'>"
+        + _component_panel("Activities", "activities", _entries(components.get("activities")),
+                           kind="activity", digest=digest, csrf_token=csrf_token,
+                           actions_enabled=actions_enabled)
+        + _deep_links_panel(_entries(components.get("deep_links")), digest, csrf_token,
+                            actions_enabled=actions_enabled)
+        + _permissions_panel(_entries(components.get("permissions"), limit=MAX_VISIBLE_PERMISSIONS),
+                             device.get("permission_grants"))
+        + "<div id='other-components' class='inventory-stack'>"
+        + "".join(_component_panel(label, anchor, _entries(components.get(key)), kind=key,
+                                  digest=digest, csrf_token=None, actions_enabled=False)
+                  for label, anchor, key in (("Services", "services", "services"),
+                                              ("Receivers", "receivers", "receivers"),
+                                              ("Providers", "providers", "providers")))
+        + "</div></div><div class='inventory-stack'>"
+        + _latest_harness_panel(config, digest)
+        + _manifest_security_panel(inventory)
+        + "<section class='panel' id='signals' aria-labelledby='signals-title'>"
+        "<div class='panel-head'><h2 id='signals-title'>Static signals</h2><small>Heuristic only</small></div>"
+        f"<div class='panel-body'>{_pill(obf_state, 'hold')}"
+        f"<p class='hint'>Obfuscation tool hint: {_display(obfuscation.get('tool_hint', 'Unknown'))}. "
+        "This is not a protection verdict.</p>"
+        f"<p class='inventory-meta'>Confidence: {_display(obfuscation.get('confidence', 'UNKNOWN'))} · "
+        f"DEX files: {_display(obfuscation.get('dex_files', '—'))} · "
+        f"Sampled descriptors: {_display(obfuscation.get('sampled_class_descriptors', '—'))} · "
+        f"Short class ratio: {_display(obfuscation.get('short_class_ratio', '—'))}</p>"
+        + (f"<ul class='inventory-list'>{signals_html}</ul>" if signals_html else "<p class='hint'>No class-name signal available.</p>")
+        + "</div></section>"
+        "<section class='panel' aria-labelledby='candidate-title'><div class='panel-head'>"
+        "<h2 id='candidate-title'>Review candidates</h2>"
+        f"<small>{len(candidates)} to triage</small></div><div class='panel-body'>"
+        + (f"<ul class='finding-list'>{candidate_html}</ul>" if candidate_html else "<p class='hint'>No manifest review candidates emitted.</p>")
+        + "<p class='signal'>Candidates are prompts for testing, not confirmed findings.</p></div></section>"
+        "<section class='panel' aria-labelledby='cred-title'><div class='panel-head'>"
+        "<h2 id='cred-title'>Test credentials</h2><small>Manual entry on device</small></div>"
+        "<div class='panel-body'><p class='hint'>Enter authorized test credentials in the app on the selected device. "
+        "This workbench does not accept, display, or persist passwords.</p></div></section>"
+        "</div></div>"
+    )
+    return _layout("Device & app inventory", body, active="device", allow_actions=allow_actions)
+
+
 def render_index(config: ScopeConfig, *, status: str = "all") -> bytes:
     if status not in {"all", "ready", "failed", "blocked"}:
         raise DashboardError("Invalid status filter")
@@ -389,14 +827,64 @@ def render_run(config: ScopeConfig, run_id: str) -> bytes:
     coverage = report["coverage"]
     counts = coverage["counts"]
     gate = gate_status(report)
+    plan_units = {unit.unit_id: unit for unit in frozen_plan.units}
+    attempts_by_id = {
+        attempt["context"]["attempt_id"]: attempt
+        for attempt in report["attempt_history"]
+        if isinstance(attempt, dict) and isinstance(attempt.get("context"), dict)
+        and isinstance(attempt["context"].get("attempt_id"), str)
+    }
     rows: list[str] = []
     for unit in coverage["units"]:
+        planned = plan_units.get(unit["unit_id"])
+        if planned is None:
+            raise DashboardError("Coverage unit is absent from frozen plan")
+        how = (
+            f"Run workflow {planned.workflow} to checkpoint {planned.checkpoint}."
+            if planned.workflow else
+            f"Inspect compiled APK assertion {planned.test_id}."
+            if planned.dimension == "ARTIFACT" else
+            f"Inspect scoped {planned.dimension.lower()} condition."
+        )
+        relevant_ids = set(unit["verified_fail_attempt_ids"])
+        if unit["latest_attempt_id"]:
+            relevant_ids.add(unit["latest_attempt_id"])
+        relevant_attempts = [attempts_by_id[attempt_id] for attempt_id in relevant_ids
+                             if attempt_id in attempts_by_id]
+        relevant_attempts.sort(key=lambda item: item["evaluation"].get("evaluated_at", ""))
+        detail_items: list[str] = []
+        for attempt in relevant_attempts[:12]:
+            attempt_id = attempt["context"]["attempt_id"]
+            evaluation = attempt["evaluation"]
+            evidence = " ".join(
+                f"<a href='/run/{run_id}/evidence/{evidence_id}'><code>{_h(evidence_id)}</code></a>"
+                for evidence_id in evaluation.get("evidence_ids", [])
+                if isinstance(evidence_id, str) and EVIDENCE_ID.fullmatch(evidence_id)
+            )
+            detail_items.append(
+                "<li><strong>" + _display(evaluation.get("verdict", "UNVERIFIED"))
+                + " · attempt <code>" + _display(attempt_id) + "</code></strong>"
+                + "<small>" + _display(evaluation.get("reason", "No reason recorded"), limit=360) + "</small>"
+                + (f"<small>Evidence metadata: {evidence}</small>" if evidence else
+                   "<small>No linked verdict evidence.</small>")
+                + "</li>"
+            )
+        detail = (
+            "<details><summary>Reproduction context &amp; evidence</summary>"
+            f"<p class='hint'>{_display(how)} Condition: {_display(planned.condition)}</p>"
+            + (f"<ul class='inventory-list'>{''.join(detail_items)}</ul>" if detail_items else
+               "<p class='hint'>No attempt recorded for this unit.</p>")
+            + "</details>"
+        )
         rows.append(
             "<tr>"
-            f"<td class='unit-cell'><code>{_h(unit['unit_id'])}</code></td>"
-            f"<td>{_h(unit['dimension'])}</td><td>{_h(unit['execution_state'])}</td>"
+            f"<td class='unit-cell'><code>{_display(unit['unit_id'])}</code>"
+            f"<small class='subline'>{_display(planned.test_id)}</small></td>"
+            f"<td>{_display(planned.condition)}<small class='subline'>{_display(unit['dimension'])}</small></td>"
+            f"<td>{_display(how)}</td>"
+            f"<td>{_display(unit['execution_state'])}</td>"
             f"<td>{_verdict_pill(unit['verdict'])}</td>"
-            f"<td class='number'>{_h(unit['attempt_count'])}</td>"
+            f"<td>{detail}</td>"
             "</tr>"
         )
     evidence_links: list[str] = []
@@ -439,13 +927,14 @@ def render_run(config: ScopeConfig, run_id: str) -> bytes:
     )
     execution = (
         "<section class='section' aria-labelledby='units-title'><div class='section-head'><div>"
-        "<h2 id='units-title'>Execution units</h2>"
-        "<p>Execution state and evidence-backed verdict remain separate.</p></div>"
+        "<h2 id='units-title'>Evidence-backed test ledger</h2>"
+        "<p>Only frozen plan units are counted. Execution state, result, and reproduction context stay separate.</p></div>"
         f"<span class='context'>{_h(kinds)}</span></div>"
         f"<dl class='record-grid'>{stat_html}</dl>"
         "<div class='table-scroll'><table class='unit-table'><caption class='sr-only'>Frozen execution units and verdicts</caption>"
-        "<thead><tr><th scope='col'>Unit</th><th scope='col'>Dimension</th><th scope='col'>Execution</th>"
-        "<th scope='col'>Verdict</th><th scope='col'>Attempts</th></tr></thead><tbody>"
+        "<thead><tr><th scope='col'>ID</th><th scope='col'>Test case</th><th scope='col'>How to test</th>"
+        "<th scope='col'>Harness status</th><th scope='col'>Result</th><th scope='col'>PoC &amp; evidence</th>"
+        "</tr></thead><tbody>"
         + "".join(rows) + "</tbody></table></div></section>"
         if rows else "<section class='section empty'>This plan has no execution units.</section>"
     )
@@ -526,9 +1015,15 @@ def render_evidence_metadata(config: ScopeConfig, run_id: str, evidence_id: str)
     return _layout("Evidence metadata", body)
 
 
-def make_server(config: ScopeConfig, port: int = 8765) -> ThreadingHTTPServer:
+def make_server(config: ScopeConfig, port: int = 8765, *,
+                allow_actions: bool = False) -> ThreadingHTTPServer:
     if type(port) is not int or not 0 <= port <= 65535:
         raise DashboardError("port must be an integer from 0 to 65535")
+    if type(allow_actions) is not bool:
+        raise DashboardError("allow_actions must be a boolean")
+    csrf_token = secrets.token_urlsafe(32)
+    receipts: dict[str, dict] = {}
+    receipt_lock = Lock()
 
     class Handler(BaseHTTPRequestHandler):
         def log_message(self, *_: object) -> None:
@@ -539,14 +1034,44 @@ def make_server(config: ScopeConfig, port: int = 8765) -> ThreadingHTTPServer:
             self.send_header("Content-Type", "text/html; charset=utf-8")
             self.send_header("Content-Length", str(len(content)))
             self.send_header("Cache-Control", "no-store")
-            self.send_header("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; frame-ancestors 'none'")
+            self.send_header("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'")
             self.send_header("X-Content-Type-Options", "nosniff")
+            self.send_header("Referrer-Policy", "no-referrer")
             self.end_headers()
             self.wfile.write(content)
 
+        def _allowed_host(self) -> bool:
+            return self.headers.get("Host") in {
+                f"127.0.0.1:{self.server.server_port}",
+                f"localhost:{self.server.server_port}",
+            }
+
+        def _reject_post(self, status: int, title: str, message: str) -> None:
+            """Drain only a small submitted form before a rejection on Windows."""
+            raw_length = self.headers.get("Content-Length", "")
+            if raw_length.isdecimal() and len(raw_length) <= 8 and 0 < int(raw_length) <= MAX_FORM_BYTES:
+                previous_timeout = self.connection.gettimeout()
+                try:
+                    self.connection.settimeout(1.0)
+                    self.rfile.read(int(raw_length))
+                except (TimeoutError, OSError):
+                    pass
+                finally:
+                    self.connection.settimeout(previous_timeout)
+            self.close_connection = True
+            self._send(status, _layout(title, f"<h1>{_h(message)}</h1>"))
+
+        def _redirect(self, location: str) -> None:
+            self.send_response(303)
+            self.send_header("Location", location)
+            self.send_header("Content-Length", "0")
+            self.send_header("Cache-Control", "no-store")
+            self.send_header("Referrer-Policy", "no-referrer")
+            self.send_header("X-Content-Type-Options", "nosniff")
+            self.end_headers()
+
         def do_GET(self) -> None:
-            expected_hosts = {f"127.0.0.1:{self.server.server_port}", f"localhost:{self.server.server_port}"}
-            if self.headers.get("Host") not in expected_hosts:
+            if not self._allowed_host():
                 self._send(403, _layout("Forbidden", "<h1>Forbidden host</h1>"))
                 return
             parsed = urlsplit(self.path)
@@ -556,6 +1081,20 @@ def make_server(config: ScopeConfig, port: int = 8765) -> ThreadingHTTPServer:
                     if set(query) - {"status"} or len(query.get("status", [])) > 1:
                         raise DashboardError("Invalid filter")
                     content = render_index(config, status=query.get("status", ["all"])[0])
+                elif parsed.path == "/device":
+                    action_result = None
+                    if parsed.query:
+                        query = parse_qs(parsed.query, max_num_fields=1)
+                        receipt = query.get("receipt", [])
+                        if set(query) != {"receipt"} or len(receipt) != 1 or not re.fullmatch(r"[A-Za-z0-9_-]{24}", receipt[0]):
+                            raise DashboardError("Invalid action receipt")
+                        with receipt_lock:
+                            action_result = receipts.get(receipt[0])
+                        if action_result is None:
+                            raise DashboardError("Unknown or expired action receipt")
+                    content = render_device(config, allow_actions=allow_actions,
+                                            csrf_token=csrf_token if allow_actions else None,
+                                            action_result=action_result)
                 else:
                     parts = parsed.path.strip("/").split("/")
                     if len(parts) == 2 and parts[0] == "run":
@@ -569,11 +1108,63 @@ def make_server(config: ScopeConfig, port: int = 8765) -> ThreadingHTTPServer:
             except (DashboardError, OSError, ValueError, KeyError, TypeError, RunError, sqlite3.Error) as exc:
                 self._send(400, _layout("Unavailable", f"<h1>Unavailable</h1><p>{_h(type(exc).__name__)}</p>"))
 
+        def do_POST(self) -> None:
+            if not self._allowed_host() or not allow_actions:
+                self._reject_post(403, "Forbidden", "Action unavailable")
+                return
+            expected_origin = f"http://{self.headers['Host']}"
+            origin = self.headers.get("Origin")
+            same_origin_opaque = (origin == "null" and
+                                  self.headers.get("Sec-Fetch-Site") == "same-origin")
+            if origin != expected_origin and not same_origin_opaque:
+                self._reject_post(403, "Forbidden", "Invalid action origin")
+                return
+            if self.path != "/device/action":
+                self._reject_post(404, "Not found", "Not found")
+                return
+            if self.headers.get("Transfer-Encoding") or self.headers.get("Content-Type", "").split(";", 1)[0].strip().lower() != "application/x-www-form-urlencoded":
+                self._reject_post(400, "Invalid action", "Invalid action form")
+                return
+            try:
+                length = int(self.headers.get("Content-Length", ""))
+                if not 0 < length <= MAX_FORM_BYTES:
+                    raise DashboardError("Invalid action size")
+                body = self.rfile.read(length).decode("utf-8", "strict")
+                fields = parse_qs(body, keep_blank_values=True, strict_parsing=True,
+                                  max_num_fields=4, encoding="utf-8", errors="strict")
+                if set(fields) != {"kind", "target", "artifact_sha256", "csrf"} or any(len(values) != 1 for values in fields.values()):
+                    raise DashboardError("Invalid action fields")
+                kind = fields["kind"][0]
+                target = fields["target"][0]
+                digest = fields["artifact_sha256"][0]
+                if (kind not in {"activity", "deeplink"} or not 0 < len(target) <= 512
+                        or "\x00" in target or not re.fullmatch(r"[0-9a-f]{64}", digest)
+                        or not hmac.compare_digest(fields["csrf"][0], csrf_token)):
+                    raise DashboardError("Invalid action values")
+            except (UnicodeError, ValueError, OverflowError):
+                self._send(400, _layout("Invalid action", "<h1>Invalid action form</h1>"))
+                return
+            try:
+                result = execute_action(config, kind=kind, target=target,
+                                        expected_artifact_sha256=digest)
+                receipt = secrets.token_urlsafe(18)
+                with receipt_lock:
+                    receipts[receipt] = result
+                    if len(receipts) > 20:
+                        receipts.pop(next(iter(receipts)))
+            except (OSError, ValueError, RuntimeError, KeyError, TypeError):
+                self._send(409, _layout("Action blocked",
+                                        "<h1>Action blocked</h1><p>Scope, artifact, or device validation prevented this action. No verdict was recorded.</p>",
+                                        active="device", allow_actions=True))
+                return
+            self._redirect(f"/device?receipt={receipt}")
+
     return ThreadingHTTPServer(("127.0.0.1", port), Handler)
 
 
-def serve_dashboard(config: ScopeConfig, port: int = 8765) -> None:
-    """Block while serving local read-only views until Ctrl+C."""
-    with make_server(config, port) as server:
+def serve_dashboard(config: ScopeConfig, port: int = 8765, *,
+                    allow_actions: bool = False) -> None:
+    """Block while serving local views until Ctrl+C."""
+    with make_server(config, port, allow_actions=allow_actions) as server:
         print(f"Dashboard: http://127.0.0.1:{server.server_port}/", flush=True)
         server.serve_forever(poll_interval=0.5)

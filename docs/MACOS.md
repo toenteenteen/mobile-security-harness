@@ -91,9 +91,11 @@ After a run, open the local pentest workbench from the same Terminal session:
 python -B -m harness dashboard --config configs/lab.example.json --port 8765
 ```
 
-Open `http://127.0.0.1:8765/` on that Mac. The workbench is read-only and
-links to evidence metadata and scope-matched external-tool observations, not
-capture content. Press Ctrl+C to stop it.
+Open `http://127.0.0.1:8765/` on that Mac. The workbench shows run results and
+the Device inventory, and links to evidence metadata and scope-matched
+external-tool observations, not capture content. To enable scoped Activity and
+Deep link buttons, restart it with `--allow-actions` after verifying the
+selected lab APK and ADB device. Press Ctrl+C to stop it.
 Use the matching configuration and evidence root for the run you want to view.
 
 After the synthetic lab works, the [external tools guide](TOOLS.md) gives
@@ -150,10 +152,12 @@ usage before manually starting the job.
 
 ## Current limits
 
-The Windows-hosted Android emulator run and the 137-test suites (one skipped)
+The Windows-hosted Android emulator run and the earlier 137-test suites (one skipped)
 on Windows and hosted [Apple Silicon](https://github.com/toenteenteen/mobile-security-harness/actions/runs/47616590651)
 and [Intel](https://github.com/toenteenteen/mobile-security-harness/actions/runs/47616592607)
-are documented in [validation](VALIDATION.md). There has been no local Mac
+are documented in [validation](VALIDATION.md). The expanded 159-test suite
+(one skipped) passed locally on Windows; that expanded suite has not yet run
+on hosted macOS. There has been no local Mac
 emulator execution yet.
 Appium's optional UI transport was tested on Windows only. The Frida live
 hook was blocked on the Windows-hosted emulator and remains unvalidated on
