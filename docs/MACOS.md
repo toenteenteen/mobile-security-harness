@@ -1,10 +1,11 @@
 # Run the harness on macOS
 
 This is an Android lab harness packaged as a Python CLI for macOS. It is not
-an iOS tester. The repository has **not yet run on a Mac**; the commands below
-are the Mac setup path, and the manual GitHub Actions workflow is the first
-Mac-host acceptance check. Existing PASS/FAIL evidence came from a Windows
-host controlling an Android emulator.
+an iOS tester. The manual GitHub Actions workflow passed on hosted macOS 15
+Apple Silicon and Intel, including installed-wheel synthetic APK builds and
+offline tests. The commands below are the local Mac setup path. Existing live
+lab PASS/FAIL evidence came from a Windows host controlling an Android emulator;
+no local Mac emulator run has been observed yet.
 
 ## Prerequisites
 
@@ -21,11 +22,13 @@ shows the package identifiers used below. Install Python from
 [Eclipse Temurin](https://adoptium.net/temurin/releases/?version=17) if these
 versions are not already present.
 
-Run these commands in Terminal from a clone of this repository. Set
+Clone the private repository with your configured GitHub credentials, then run
+these commands in Terminal. Set
 `ANDROID_SDK_ROOT` to the SDK path shown in Android Studio if yours differs
 from the usual macOS location:
 
 ```bash
+git clone https://github.com/toenteenteen/mobile-security-harness.git
 cd mobile-security-harness
 python3 --version                   # requires 3.11+
 export JAVA_HOME="$(/usr/libexec/java_home -v 17)"
@@ -39,10 +42,10 @@ source .venv/bin/activate
 python -m pip wheel --no-deps --wheel-dir dist .
 python -m pip install --no-deps dist/mobile_security_harness-*.whl
 mobile-harness --help
-python -B -m unittest discover -s tests -q
-python -B -m harness demo --offline
 mobile-harness lab-build --sdk-root "$ANDROID_SDK_ROOT" --output-dir lab/artifacts
 mobile-harness platform-build --sdk-root "$ANDROID_SDK_ROOT" --output-dir lab/platform/artifacts
+python -B -m unittest discover -s tests -q
+python -B -m harness demo --offline
 ```
 
 If `sdkmanager` is missing, install **Android SDK Command-line Tools (latest)**
@@ -140,9 +143,10 @@ before manually starting the job.
 
 ## Current limits
 
-The Windows-hosted Android emulator run and latest offline suite (115 passing,
-one skipped symlink test) are documented in [validation](VALIDATION.md). There
-has been no local macOS execution yet.
+The Windows-hosted Android emulator run and latest offline suites (121 tests,
+one skipped test per host for different setup prerequisites) are documented in
+[validation](VALIDATION.md), alongside the passing hosted Mac runs. There has
+been no local Mac emulator execution yet.
 Appium's optional UI transport was tested on Windows only. The Frida live
 hook was blocked on the Windows-hosted emulator and remains unvalidated on
 Mac. The synthetic lab is not a FULL/NO_PROTECTION target assessment, and

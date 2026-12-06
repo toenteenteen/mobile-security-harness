@@ -10,8 +10,10 @@ Use the [macOS setup and run guide](docs/MACOS.md) from a source checkout. It
 covers Python 3.11+, JDK 17, Android SDK Platform 36/Build-Tools 36.0.0,
 offline tests, synthetic APK builds, and a selected Android emulator. A
 manual-only [GitHub Actions macOS check](.github/workflows/macos-smoke.yml)
-can verify Apple Silicon or Intel build/test portability after the repository
-is published. **No Mac-hosted execution has been observed yet.**
+passed on hosted macOS 15 Apple Silicon and Intel for wheel installation,
+synthetic APK builds/inspection, offline tests, and the fixture demo. See the
+[validation record](docs/VALIDATION.md). No local Mac Android-emulator run has
+been observed yet.
 
 After completing the guide's setup, build both synthetic labs with the
 installed CLI:
