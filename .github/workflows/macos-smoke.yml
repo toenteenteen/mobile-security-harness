@@ -1,7 +1,7 @@
 name: macOS smoke and synthetic APK build
 
 # Run manually after choosing Apple Silicon or Intel. No hosted minutes are
-# consumed merely because code is pushed to a private repository.
+# consumed merely because code is pushed to the repository.
 on:
   workflow_dispatch:
     inputs:

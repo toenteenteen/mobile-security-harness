@@ -22,7 +22,7 @@ shows the package identifiers used below. Install Python from
 [Eclipse Temurin](https://adoptium.net/temurin/releases/?version=17) if these
 versions are not already present.
 
-Clone the private repository with your configured GitHub credentials, then run
+Clone the repository, then run
 these commands in Terminal. Set
 `ANDROID_SDK_ROOT` to the SDK path shown in Android Studio if yours differs
 from the usual macOS location:
@@ -145,9 +145,8 @@ and [manual workflow inputs](https://docs.github.com/en/actions/how-tos/write-wo
 The current [Apple Silicon](https://github.com/actions/runner-images/blob/main/images/macos/macos-15-arm64-Readme.md)
 and [Intel](https://github.com/actions/runner-images/blob/main/images/macos/macos-15-Readme.md)
 images list Android Platform 36 and Build-Tools 36.0.0; the workflow verifies
-their presence because hosted images can change. GitHub may charge hosted
-macOS minutes for a private repository; review your account's Actions usage
-before manually starting the job.
+their presence because hosted images can change. Review your account's Actions
+usage before manually starting the job.
 
 ## Current limits
 
