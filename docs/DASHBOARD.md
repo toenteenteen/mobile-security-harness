@@ -1,6 +1,8 @@
 # Local run dashboard
 
-`harness.dashboard.serve_dashboard(config, port=8765)` renders stored runs on `127.0.0.1` only. The root page lists the latest 50 UUID-named frozen plans, current release-gate status, verified outcomes, and PASS/FAIL/BLOCKED counts. Filters show ready, failed, or blocked runs. A run page shows each unit and links to metadata for verdict evidence IDs.
+`harness.dashboard.serve_dashboard(config, port=8765)` renders stored runs on `127.0.0.1` only. The pentest workbench follows viewer configuration, frozen run context, execution outcomes, gate blockers, historical failures for review, and evidence metadata. The root page lists up to 50 UUID-named frozen plans and filters available runs by ready, failed, or blocked status. Its prominent gate belongs to the **latest available run**; newer unreadable plans appear under **Unavailable runs** instead of contributing a verdict.
+
+The root page's **Viewer configuration** shows which config located the local data. A shared data root may contain runs from different lab plans. Each run page gets package, device, source kind, and artifact digest from that run's own frozen plan. A configured package or device alone does not prove observed identity. The workbench uses a responsive operator-console layout; the standalone HTML report uses a readable, print-friendly record layout. Both distinguish verified outcomes from blocked or not-run units and label synthetic lab limits.
 
 The dashboard **rebuilds each view** from the frozen plan, append-only attempts, and managed evidence. It revalidates stored PASS/FAIL claims before displaying them. A changed or missing evidence file cannot leave a stale PASS visible merely because an older `report.json` exists. A broken plan or run appears as unavailable.
 

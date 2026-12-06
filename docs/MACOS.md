@@ -82,6 +82,16 @@ python -B -m harness run --config configs/lab.example.json --suite client_side -
 python -B -m harness platform-lab --config configs/platform-lab.example.json --install
 ```
 
+After a run, open the local pentest workbench from the same Terminal session:
+
+```bash
+python -B -m harness dashboard --config configs/lab.example.json --port 8765
+```
+
+Open `http://127.0.0.1:8765/` on that Mac. The workbench is read-only and
+links to evidence metadata, not capture content. Press Ctrl+C to stop it.
+Use the matching configuration and evidence root for the run you want to view.
+
 Each full lab suite deliberately contains a secure negative control, an
 insecure synthetic case, and a blocked case. **Exit code 2 is expected** from
 the report gate; inspect the printed run ID and JSON/HTML/JUnit report paths

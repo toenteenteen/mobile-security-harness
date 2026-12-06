@@ -274,47 +274,196 @@ def write_html(report: dict, path: str | Path) -> Path:
     target.parent.mkdir(parents=True, exist_ok=True)
     coverage = report["coverage"]
     counts = coverage["counts"]
-    rows = []
+    plan = coverage["plan"]
+    gate = gate_status(report)
+
+    def h(value: object) -> str:
+        return escape(str(value), quote=True)
+
+    def shown(value: object) -> str:
+        return "—" if value is None or value == "" else h(value)
+
+    unit_rows = []
     for unit in coverage["units"]:
-        rows.append(
+        verdict = str(unit["verdict"])
+        badge = {
+            "PASS": "good", "FAIL": "bad", "NOT_APPLICABLE": "quiet",
+            "NOT_RUN": "quiet",
+        }.get(verdict, "hold")
+        unit_rows.append(
             "<tr>"
-            + "".join(
-                f"<td>{escape(str(unit[key]))}</td>"
-                for key in ("unit_id", "dimension", "applicability", "execution_state", "verdict")
-            )
-            + "</tr>"
+            f"<th scope='row'><code>{h(unit['unit_id'])}</code></th>"
+            f"<td>{h(unit['dimension'])}</td>"
+            f"<td>{h(unit['applicability'])}</td>"
+            f"<td>{h(unit['execution_state'])}</td>"
+            f"<td><span class='badge {badge}'>{h(verdict)}</span></td>"
+            "</tr>"
         )
+    if not unit_rows:
+        unit_rows.append("<tr><td colspan='5' class='empty'>No execution units are in this frozen plan.</td></tr>")
+
     finding_rows = []
     for finding in report["findings"]:
         finding_rows.append(
-            "<li>" + escape(str(finding["unit_id"])) + ": "
-            + escape(", ".join(finding["historical_fail_attempt_ids"])) + "</li>"
+            "<li class='ledger-row'>"
+            f"<div><code>{h(finding['unit_id'])}</code>"
+            f"<span class='subline'>Historical failing attempts: {h(', '.join(map(str, finding['historical_fail_attempt_ids'])))}</span></div>"
+            f"<span class='badge {'bad' if finding['status'] == 'OPEN_REVIEW' else 'hold'}'>{h(finding['status'])}</span>"
+            "</li>"
         )
+    if not finding_rows:
+        finding_rows.append("<li class='empty'>No historical failing attempts are recorded for this plan.</li>")
+
+    evidence_rows = []
+    for item in report.get("evidence_revalidation", []):
+        state = str(item["status"])
+        badge = {"VERIFIED": "good", "INVALID_OR_UNSUPPORTED": "bad"}.get(state, "quiet")
+        evidence_rows.append(
+            "<li class='ledger-row'>"
+            f"<div><code>{h(item['attempt_id'])}</code>"
+            f"<span class='subline'>Recorded {shown(item.get('recorded_verdict'))} · effective {shown(item.get('effective_verdict'))}</span></div>"
+            f"<span class='badge {badge}'>{h(state)}</span>"
+            "</li>"
+        )
+    if not evidence_rows:
+        evidence_rows.append("<li class='empty'>No recorded attempts need evidence revalidation.</li>")
+
+    blocker_names = {
+        "failing_outcomes": "Failing outcomes",
+        "blocked_units": "Blocked units",
+        "error_units": "Execution errors",
+        "not_run_units": "Not-run units",
+        "cancelled_units": "Cancelled units",
+        "inconclusive_units": "Inconclusive units",
+        "unknown_applicability": "Unknown applicability",
+        "manual_open": "Open manual review",
+        "unresolved_historical_failures": "Historical failures for review",
+        "no_required_execution_units": "No required execution units",
+        "invalid_evidence_attempts": "Invalid evidence attempts",
+    }
+    blocker_rows = "".join(
+        f"<li><span>{h(blocker_names.get(key, key))}</span><strong>{h(value)}</strong></li>"
+        for key, value in gate["blockers"].items()
+    ) or "<li><span>No blockers within this frozen plan</span><strong>0</strong></li>"
+    validation_kinds = ", ".join(map(str, report.get("validation_kinds", []))) or "NONE RECORDED"
+    synthetic_lab = plan["source_snapshot_id"] in {
+        "LOCAL-SYNTHETIC-LAB-v1", "LOCAL-ORDINARY-UID-PROVIDER-LAB-v1",
+    } or report["gate_scope"] == "SYNTHETIC_PROVIDER_LAB_ONLY"
+    record_label = "Synthetic lab record" if synthetic_lab else "Local assessment record"
+    lab_notice = (
+        "<div class='lab-notice'><strong>Synthetic lab only.</strong> "
+        "These outcomes do not assess a FULL or NO_PROTECTION target app.</div>"
+        if synthetic_lab else ""
+    )
+
+    css = """
+    :root{--paper:#f6f3eb;--ink:#232923;--muted:#536056;--rule:#a9b2a5;--red:#9d4136;--green:#286246;--amber:#78531d;--wash:#ebe6d9}
+    *{box-sizing:border-box}html{scroll-behavior:smooth}body{margin:0;background:var(--paper);color:var(--ink);font:15px/1.55 ui-sans-serif,system-ui,sans-serif}
+    a{color:var(--ink);text-decoration-thickness:1px;text-underline-offset:3px}a:focus-visible,[tabindex]:focus-visible{outline:3px solid var(--red);outline-offset:3px}
+    code,.mono{font:12px/1.5 ui-monospace,SFMono-Regular,Consolas,monospace;overflow-wrap:anywhere}
+    .page{max-width:1320px;margin:auto;padding:24px clamp(18px,4vw,58px) 65px}.mast{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:20px;align-items:start;padding-bottom:17px;border-bottom:3px double #536054}
+    .mark{font:700 23px Georgia,serif;letter-spacing:-.04em}.mark span{color:var(--red)}.issue{font:700 10px ui-monospace,monospace;letter-spacing:.12em;text-transform:uppercase;text-align:right;color:var(--muted)}
+    .issue strong{display:block;color:var(--ink);font-size:12px;letter-spacing:.03em;margin-top:4px;overflow-wrap:anywhere}
+    nav{display:flex;gap:19px;flex-wrap:wrap;padding:12px 0 11px;border-bottom:1px solid var(--rule);font:700 11px ui-monospace,monospace;letter-spacing:.05em;text-transform:uppercase}
+    nav a{color:var(--muted);text-decoration:none}nav a:hover{text-decoration:underline;color:var(--ink)}
+    .hero{display:grid;grid-template-columns:minmax(0,1fr) 230px;gap:30px;padding:40px 0 35px;border-bottom:1px solid var(--rule)}
+    .kicker,.rail{font:700 11px ui-monospace,monospace;letter-spacing:.12em;text-transform:uppercase}.kicker{color:var(--red)}
+    h1,h2{font-family:Georgia,'Times New Roman',serif;font-weight:500;letter-spacing:-.04em}h1{font-size:clamp(36px,5vw,65px);line-height:1.02;max-width:790px;margin:10px 0 16px}
+    h2{font-size:clamp(28px,2.8vw,37px);line-height:1.13;margin:0 0 10px}h3{font-size:16px;margin:0 0 8px}
+    .lead{font-size:16px;max-width:700px;color:var(--muted);margin:0}.hero-side{border-left:1px solid var(--rule);padding-left:22px}
+    .side-label{font:700 10px ui-monospace,monospace;text-transform:uppercase;color:var(--muted);letter-spacing:.12em}.side-value{font:500 35px Georgia,serif;line-height:1;margin:7px 0 14px}
+    .side-value.open{color:var(--red)}.side-value.ready{color:var(--green)}.side-note{font-size:12px;color:var(--muted);margin:0}
+    .source-stamp{border-top:1px solid var(--rule);margin-top:17px;padding-top:12px}.source-stamp small{display:block;font:700 10px ui-monospace,monospace;text-transform:uppercase;letter-spacing:.08em;color:var(--muted)}
+    .source-stamp strong{display:block;margin-top:5px;font:700 12px ui-monospace,monospace;overflow-wrap:anywhere}
+    .section{display:grid;grid-template-columns:155px minmax(0,1fr);gap:30px;padding:32px 0;border-bottom:1px solid var(--rule)}
+    .rail{color:var(--muted);padding-top:4px}.rail b{display:block;color:var(--red);font-size:14px;letter-spacing:0;margin-bottom:9px}.section-body{min-width:0}
+    .section-body>p{max-width:750px;color:var(--muted);margin:0 0 18px}.scope-grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));border-top:2px solid var(--ink);border-bottom:1px solid var(--rule)}
+    .scope-grid div{padding:15px 13px 18px 0;border-right:1px solid var(--rule);margin-right:15px;min-width:0}.scope-grid div:last-child{border:0}
+    .scope-grid small{display:block;font:700 10px ui-monospace,monospace;text-transform:uppercase;color:var(--muted);letter-spacing:.08em;margin-bottom:8px}
+    .scope-grid strong{font-size:12px;overflow-wrap:anywhere}.aside{border-left:3px solid var(--green);background:#e8ede5;padding:12px 14px;margin-top:16px;font-size:13px}
+    .lab-notice{border-left:3px solid var(--red);background:#f1e6dc;padding:12px 14px;margin:0 0 18px;font-size:13px}
+    .decision{display:grid;grid-template-columns:210px minmax(0,1fr);gap:23px;padding:20px 0;border-top:2px solid var(--ink);border-bottom:1px solid var(--rule)}
+    .decision .result{border-right:1px solid var(--rule);padding-right:15px;font:500 29px Georgia,serif;line-height:1.1}
+    .decision .result.good{color:var(--green)}.decision .result.bad{color:var(--red)}
+    .decision .result small{display:block;font:700 10px ui-monospace,monospace;color:var(--muted);letter-spacing:.1em;text-transform:uppercase;margin-bottom:8px}
+    .decision p{font-size:13px;margin:0 0 10px;color:#3f483d}.numbers{display:flex;flex-wrap:wrap;margin-top:15px}
+    .numbers span{padding:0 18px;border-right:1px solid var(--rule);font-size:12px}.numbers span:first-child{padding-left:0}.numbers span:last-child{border:0}
+    .numbers b{font:700 18px ui-monospace,monospace;display:block}.table-scroll{overflow-x:auto;border-top:2px solid var(--ink)}
+    table{border-collapse:collapse;width:100%;min-width:650px;text-align:left}th,td{border-bottom:1px solid var(--rule);padding:13px 10px;vertical-align:top}
+    thead th{font:700 10px ui-monospace,monospace;text-transform:uppercase;letter-spacing:.08em;color:var(--muted);white-space:nowrap}
+    tbody th{font-weight:500;text-align:left;max-width:360px}.badge{display:inline-block;font:700 10px ui-monospace,monospace;letter-spacing:.03em;text-transform:uppercase;padding:5px 7px;border-radius:3px;white-space:nowrap}
+    .badge.good{color:#22573d;background:#dce9dd}.badge.bad{color:#873428;background:#f1ddd6}.badge.hold{color:#76521c;background:#f0e2c9}.badge.quiet{color:#45544b;background:#e4e6df}
+    .ledger{list-style:none;margin:0;padding:0;border-top:2px solid var(--ink)}.ledger-row{display:flex;justify-content:space-between;align-items:flex-start;gap:18px;padding:14px 0;border-bottom:1px solid var(--rule)}
+    .ledger-row>div{min-width:0}.subline{display:block;font-size:12px;color:var(--muted);margin-top:4px;overflow-wrap:anywhere}.empty{color:var(--muted);padding:18px 10px}
+    .blockers{list-style:none;margin:0;padding:0;border-top:2px solid var(--ink)}.blockers li{display:flex;justify-content:space-between;gap:16px;padding:9px 0;border-bottom:1px solid var(--rule);font-size:13px}
+    .blockers strong{font:700 14px ui-monospace,monospace}.action{padding:20px 23px;background:var(--wash);border-left:4px solid var(--red)}
+    .action.good{border-color:var(--green)}.action p{margin:0;color:var(--muted);font-size:13px}.footer{margin-top:25px;color:var(--muted);font-size:12px}
+    @media(max-width:950px){.hero{grid-template-columns:1fr}.hero-side{border-left:0;border-top:1px solid var(--rule);padding:12px 0 0}.section{grid-template-columns:105px minmax(0,1fr);gap:20px}.scope-grid{grid-template-columns:repeat(2,1fr)}.scope-grid div:nth-child(2){border:0}.scope-grid div:nth-child(-n+2){border-bottom:1px solid var(--rule)}}
+    @media(max-width:650px){.page{padding:17px 17px 45px}.mast{grid-template-columns:1fr}.issue{text-align:left}.hero{padding:28px 0}.lead{font-size:14px}.section{display:block;padding:27px 0}.rail{margin-bottom:14px}.rail b{display:inline;margin-right:9px}.decision{grid-template-columns:1fr}.decision .result{border-right:0;border-bottom:1px solid var(--rule);padding-bottom:14px}.ledger-row{display:block}.ledger-row .badge{margin-top:8px}.numbers span{padding:0 12px}.scope-grid div{margin-right:8px}}
+    @media print{body{background:#fff}.page{max-width:none;padding:0}nav{display:none}.section,.decision,.ledger-row{break-inside:avoid}.table-scroll{overflow:visible}a{color:var(--ink)}}
+    """
+    decision = "READY" if gate["ready"] else "NOT READY"
+    gate_style = "ready" if gate["ready"] else "open"
+    next_action = (
+        "No gate blockers remain in this frozen plan. Review the stated scope before using this result."
+        if gate["ready"] else
+        "Review the listed blockers and revalidate affected evidence before treating this plan as ready."
+    )
     html = (
-        "<!doctype html><html lang='en'><meta charset='utf-8'>"
-        "<title>Mobile Security Harness Report</title>"
-        "<style>body{font:16px system-ui;max-width:1000px;margin:2rem auto;padding:0 1rem}"
-        "table{border-collapse:collapse;width:100%}th,td{border:1px solid #bbb;padding:.4rem;text-align:left}"
-        "th{background:#eee}</style><body>"
-        "<h1>Mobile Security Harness Report</h1>"
-        f"<p>Plan: {escape(str(coverage['plan']['plan_id']))} "
-        f"v{escape(str(coverage['plan']['version']))}</p>"
-        f"<p>Gate scope: {escape(str(report['gate_scope']))}. {escape(str(report['scope_note']))}</p>"
-        f"<p>Verified units: {counts['verified_outcomes']}/{counts['required_execution_units']}; "
-        f"passing: {counts['passing_outcomes']}; failing: {counts['failing_outcomes']}; "
-        f"blocked: {counts['blocked_units']}; not run: {counts['not_run_units']}</p>"
-        "<p>Historical failures remain open for review after a later PASS. "
-        "This report is not a MASVS certification or regulatory signoff.</p>"
-        "<table><thead><tr><th>Unit</th><th>Dimension</th><th>Applicability</th>"
-        "<th>Execution</th><th>Verdict</th></tr></thead><tbody>"
-        + "".join(rows) + "</tbody></table>"
-        "<h2>Open historical findings</h2><ul>" + "".join(finding_rows) + "</ul>"
-        "<h2>Evidence revalidation</h2><ul>" + "".join(
-            "<li>" + escape(str(item["attempt_id"])) + ": "
-            + escape(str(item["status"])) + "</li>"
-            for item in report.get("evidence_revalidation", [])
-        ) + "</ul>"
-        "</body></html>"
+        "<!doctype html><html lang='en'><head><meta charset='utf-8'>"
+        "<meta name='viewport' content='width=device-width,initial-scale=1'>"
+        "<title>Mobile Security Harness Report</title><style>" + css + "</style></head><body>"
+        "<div class='page'><header class='mast'><div class='mark'>Mobile <span>Security</span> Harness</div>"
+        "<div class='issue'>Analyst record / frozen plan"
+        f"<strong>{h(plan['plan_id'])} · v{h(plan['version'])}</strong></div></header>"
+        "<nav aria-label='Report sections'><a href='#scope'>01 Scope</a><a href='#execution'>02 Execution</a>"
+        "<a href='#evidence'>03 Evidence</a><a href='#review'>04 Review</a></nav>"
+        f"<main><div class='hero'><div><div class='kicker'>{record_label}</div>"
+        "<h1>What was observed, and what remains open.</h1>"
+        "<p class='lead'>This record follows the frozen plan from scope through execution and evidence. "
+        "A planned check is not a verified outcome.</p></div>"
+        f"<div class='hero-side'><div class='side-label'>Plan gate</div><div class='side-value {gate_style}'>{decision}</div>"
+        f"<p class='side-note'>Applies only to {h(report['gate_scope'])}.</p>"
+        f"<div class='source-stamp'><small>Validation kinds</small><strong>{h(validation_kinds)}</strong></div>"
+        "</div></div>"
+        "<section class='section' id='scope' aria-labelledby='scope-title'><div class='rail'><b>01</b>Scope boundary</div>"
+        "<div class='section-body'><h2 id='scope-title'>The stated assessment boundary.</h2>"
+        f"<p>{h(report['scope_note'])}</p>{lab_notice}<div class='scope-grid'>"
+        f"<div><small>Plan</small><strong><code>{h(plan['plan_id'])}</code></strong></div>"
+        f"<div><small>Version</small><strong>{h(plan['version'])}</strong></div>"
+        f"<div><small>Source snapshot</small><strong><code>{h(plan['source_snapshot_id'])}</code></strong></div>"
+        f"<div><small>Frozen at</small><strong><code>{h(plan['frozen_at'])}</code></strong></div></div>"
+        f"<div class='aside'>Gate scope: <code>{h(report['gate_scope'])}</code>. "
+        "This report does not certify MASVS coverage or approve a production release.</div></div></section>"
+        "<section class='section' id='execution' aria-labelledby='execution-title'><div class='rail'><b>02</b>Execution record</div>"
+        "<div class='section-body'><h2 id='execution-title'>Observed outcomes and open work.</h2>"
+        "<p>Execution state and verdict are shown separately. Counts apply only to the listed frozen units.</p>"
+        "<div class='decision'>"
+        f"<div class='result {'good' if gate['ready'] else 'bad'}'><small>Current plan gate</small>{decision}</div>"
+        "<div><p>Historical failures remain open for analyst review after a later PASS.</p><div class='numbers'>"
+        f"<span><b>{h(counts['verified_outcomes'])}/{h(counts['required_execution_units'])}</b>verified</span>"
+        f"<span><b>{h(counts['passing_outcomes'])}</b>passing</span>"
+        f"<span><b>{h(counts['failing_outcomes'])}</b>failing</span>"
+        f"<span><b>{h(counts['blocked_units'])}</b>blocked</span>"
+        f"<span><b>{h(counts['not_run_units'])}</b>not run</span></div></div></div>"
+        "<div class='table-scroll' role='region' aria-label='Execution units' tabindex='0'>"
+        "<table><thead><tr><th scope='col'>Unit</th><th scope='col'>Dimension</th><th scope='col'>Applicability</th>"
+        "<th scope='col'>Execution</th><th scope='col'>Verdict</th></tr></thead><tbody>"
+        + "".join(unit_rows) + "</tbody></table></div></div></section>"
+        "<section class='section' id='evidence' aria-labelledby='evidence-title'><div class='rail'><b>03</b>Evidence ledger</div>"
+        "<div class='section-body'><h2 id='evidence-title'>What supports the record.</h2>"
+        "<p>Recorded PASS and FAIL attempts are rechecked against managed evidence before coverage. "
+        "Raw captures and sanitized content are not embedded here.</p>"
+        "<ul class='ledger'>" + "".join(evidence_rows) + "</ul></div></section>"
+        "<section class='section' id='review' aria-labelledby='review-title'><div class='rail'><b>04</b>Analyst review</div>"
+        "<div class='section-body'><h2 id='review-title'>Open decisions.</h2>"
+        "<p>Historical failure entries are review items, including any followed by a later passing attempt.</p>"
+        "<h3>Historical failures for review</h3><ul class='ledger'>" + "".join(finding_rows) + "</ul>"
+        "<h3 style='margin-top:24px'>Plan gate blockers</h3><ul class='blockers'>" + blocker_rows + "</ul>"
+        f"<div class='action {'good' if gate['ready'] else ''}'><h3>Next action</h3><p>{next_action}</p></div>"
+        "</div></section></main>"
+        "<footer class='footer'>Read-only report · Frozen assessment plan only · "
+        "No MASVS certification or regulatory signoff.</footer></div></body></html>"
     )
     target.write_text(html, encoding="utf-8")
     return target

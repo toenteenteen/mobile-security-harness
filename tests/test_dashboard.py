@@ -31,6 +31,31 @@ def one_plan(config: ScopeConfig, run_id: str, *, unit_id: str = "ORG-LAB-LOG-00
 
 
 class DashboardTests(unittest.TestCase):
+    def test_run_scope_comes_from_its_frozen_plan_not_viewer_config(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            config = config_for(Path(tmp))
+            run_id = str(uuid4())
+            provider_unit = AssessmentUnit(
+                "ORG-LAB-IPC-001:secure", "ORG-LAB-IPC-001", "secure", "b" * 64,
+                "com.example.harnessplatform", "EMULATOR", "WORKFLOW", ("ORG-LAB-IPC-001",),
+                device_serial="provider-emulator", workflow="secure_provider_control",
+                checkpoint="after_action",
+            )
+            _save_plan(config, run_id, AssessmentPlan.freeze(
+                "provider-plan", 1, "LOCAL-ORDINARY-UID-PROVIDER-LAB-v1", (provider_unit,)
+            ))
+            AttemptStore(config.evidence_root.parent / "attempts.sqlite")
+
+            run_html = render_run(config, run_id).decode("utf-8")
+            self.assertIn("Frozen plan context", run_html)
+            self.assertIn("com.example.harnessplatform", run_html)
+            self.assertIn("provider-emulator", run_html)
+            self.assertNotIn("com.example.harnesslab", run_html)
+            self.assertNotIn("fixture-device", run_html)
+            index_html = render_index(config).decode("utf-8")
+            self.assertIn("Viewer configuration", index_html)
+            self.assertIn("Latest available run gate", index_html)
+
     def test_run_id_path_and_imported_html_are_confined(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             config = config_for(Path(tmp))

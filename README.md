@@ -93,7 +93,7 @@ The optional [Frida lab observer](docs/FRIDA.md) has a bounded, synthetic-app-on
 
 `explore` executes bounded, typed proposals in deterministic replay or an explicitly configured HTTPS provider mode. Its offline replay tests validate dispatch, budgets, and prompt-injection resistance; they do not establish target-app security. `mcp serve` binds tools to one startup scope over local stdio. See [agent/MCP notes](docs/AGENT_MCP.md) when using Codex.
 
-`dashboard` serves read-only run summaries on `127.0.0.1`; it revalidates reports from stored plans/attempts and exposes evidence metadata links, never raw log or screenshot content. It does not change release-gate results.
+`dashboard` serves a read-only pentest workbench on `127.0.0.1`. It shows the viewer configuration separately from each run's frozen plan, revalidates outcomes from stored attempts and managed evidence, and links to evidence metadata without serving raw logs or screenshots. Gate blockers and historical failures remain visible; the interface does not change release-gate results. See [dashboard guide](docs/DASHBOARD.md).
 
 `evidence retention` previews expired managed content without reading or printing it. Add `--apply` only after reviewing the IDs and run IDs: it retires linked originals and sanitized derivatives, preserves metadata and a retirement marker, and requires regenerating affected reports. A retired artifact can no longer support report-time PASS/FAIL verification; the historical recorded result remains visible. The local marker is not tamper-proof against a host administrator.
 
