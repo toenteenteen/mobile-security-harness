@@ -369,8 +369,8 @@ class FakeRESTContractTests(unittest.TestCase):
                 self.assertEqual(scoped.observation["candidate_counts"],
                                  {"manifest_analysis": 1, "code_analysis": 1})
                 observation_file = Path(scoped.observation_path)
-                self.assertEqual(observation_file.parent,
-                                 root / "evidence" / "tool-observations" / "mobsf")
+                self.assertEqual(observation_file.parent.resolve(),
+                                 (root / "evidence" / "tool-observations" / "mobsf").resolve())
                 self.assertEqual(json.loads(observation_file.read_text(encoding="utf-8")),
                                  scoped.observation)
                 saved = observation_file.read_text(encoding="utf-8")

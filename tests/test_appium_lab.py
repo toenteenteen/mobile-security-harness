@@ -180,8 +180,8 @@ class AppiumLabTests(unittest.TestCase):
     def test_linked_metadata_directory_is_rejected(self):
         with tempfile.TemporaryDirectory() as directory:
             config = scope(Path(directory))
-            linked = config.evidence_root / "tool-observations"
-            with patch("harness.appium_lab._is_link", side_effect=lambda path: path == linked):
+            linked = (config.evidence_root / "tool-observations").resolve()
+            with patch("harness.appium_lab._is_link", side_effect=lambda path: path.resolve() == linked):
                 with self.assertRaises(AppiumLabError):
                     self._observe(config, FakeAppium())
 
