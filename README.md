@@ -109,7 +109,7 @@ Exit codes: `0` means the command succeeded (and a report gate, if applicable, p
 
 - [Architecture](docs/ARCHITECTURE.md), [security model](docs/SECURITY_MODEL.md), and [coverage rules](docs/COVERAGE.md)
 - [macOS setup and manual CI check](docs/MACOS.md)
-- [External tools](docs/TOOLS.md), [Claude MCP connection](docs/CLAUDE.md), and [tool-fit assessment](docs/TOOL_EVALUATION.md)
+- [External tools](docs/TOOLS.md), [Claude MCP connection](docs/CLAUDE.md), [copy-paste Claude Code installation prompt](docs/CLAUDE_INSTALL_PROMPT.md), and [tool-fit assessment](docs/TOOL_EVALUATION.md)
 - [Target UAT onboarding inputs](docs/UAT_ONBOARDING.md)
 - [Validation evidence](docs/VALIDATION.md), [known limitations](docs/KNOWN_LIMITATIONS.md), and [tool compatibility](docs/TOOL_COMPATIBILITY.md)
 - [Local lab operations and retained artifacts](docs/LAB_OPERATIONS.md)

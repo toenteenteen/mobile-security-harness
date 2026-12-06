@@ -1,5 +1,9 @@
 # Connect Claude to the local harness
 
+For an end-to-end setup on a new Mac, paste the
+[installation prompt](CLAUDE_INSTALL_PROMPT.md) into Claude Code. This page
+remains the detailed MCP configuration reference.
+
 The harness runs a local MCP server over stdio. Claude Code and Claude Desktop
 can start that process on the same Mac. The server is bound to one assessment
 configuration path at startup; Claude cannot pass a different config, package,
