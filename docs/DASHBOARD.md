@@ -50,7 +50,10 @@ consistency. Expand a run to see case IDs, PASS/FAIL/INCONCLUSIVE response
 assertions, expected and observed HTTP statuses, the number of recorded JSON
 pointer matches, and restricted evidence IDs. JSON match flags cannot be
 independently reevaluated from this summary because expected JSON values are
-in the operator's private plan. Neither section displays request/response
+in the operator's private plan. Verified historical status-only API runs are labeled
+Status only (legacy). Both the legacy summary-held response digest and the
+current restricted-exchange digest are checked against stored response bytes;
+the digest is not rendered in the page. Neither section displays request/response
 headers, bodies, decoded content, credentials, tokens, or raw logs. These
 observations are separate from the mobile run gate and have no automatic
 security verdict. See [API checks](API_CHECKS.md) for plan and evidence

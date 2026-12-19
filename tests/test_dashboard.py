@@ -186,6 +186,97 @@ class DashboardTests(unittest.TestCase):
                 self.assertNotIn(api_evidence.evidence_id, rejected)
                 self.assertNotIn(client_evidence.evidence_id, rejected)
 
+    def test_api_panel_revalidates_legacy_response_digest_without_exposing_it(self) -> None:
+        from base64 import b64encode
+        from dataclasses import replace
+        from hashlib import sha256
+        from types import SimpleNamespace
+
+        with tempfile.TemporaryDirectory() as tmp:
+            config = replace(config_for(Path(tmp)), allowed_hosts=("127.0.0.1",))
+            store = EvidenceStore(config.evidence_root)
+            artifact = SimpleNamespace(signature_verified=True, package_id=config.package_id,
+                                       sha256="a" * 64, signer_sha256="b" * 64)
+            body = b'{"secret":"private-api-value"}'
+            digest = sha256(body).hexdigest()
+            api_dir = config.evidence_root / "api-runs"
+            api_dir.mkdir()
+
+            def save_run(*, exchange_digest: str | None = None,
+                         summary_digest: str | None = None,
+                         summary_path: str = "/v1/probe",
+                         status_only: bool = False, legacy_json: bool = False) -> str:
+                run_id = str(uuid4())
+                case_id = "probe"
+                response = {"status": 200, "headers": {},
+                            "body_base64": b64encode(body).decode("ascii")}
+                if exchange_digest is not None:
+                    response["body_sha256"] = exchange_digest
+                exchange = {"request": {"method": "GET", "path": "/v1/probe",
+                                        "headers": {"Authorization": "Bearer private-api-token"},
+                                        "body_base64": ""},
+                            "response": response, "error_code": None}
+                context = EvidenceContext(
+                    run_id, case_id, case_id,
+                    "DECLARED_HTTP_STATUS" if status_only else "DECLARED_RESPONSE_ASSERTION",
+                    "a" * 64, config.package_id, None, None, None,
+                    source_kind="BACKEND_API", collector="urllib.request",
+                    collector_version="1", collection_scope="http_exchange",
+                    control_event="HTTP_RESPONSE", log_tag="HTTP",
+                    capture_started=True, capture_complete=True, workflow_complete=True,
+                    signed_apk_verified=True, policy_sha256="c" * 64,
+                    policy_scope_id=config.scope_id,
+                )
+                evidence = store.capture_restricted_text(context, json.dumps(exchange))
+                case = {"case_id": case_id, "method": "GET", "path": summary_path,
+                        "expected_status": 200, "observed_status": 200,
+                        "status_assertion_met": True, "json_assertions": [],
+                        "response_decode_kind": None, "assertion_result": "PASS",
+                        "error_code": None, "response_body_bytes": len(body),
+                        "restricted_evidence_id": evidence.evidence_id,
+                        "security_verdict": None}
+                if status_only:
+                    for key in ("status_assertion_met", "json_assertions", "response_decode_kind"):
+                        del case[key]
+                    if legacy_json:
+                        case["json_assertions"] = [{"pointer": "/secret", "matched": True}]
+                if summary_digest is not None:
+                    case["response_body_sha256"] = summary_digest
+                summary = {
+                    "schema_version": 1, "source_kind": "BACKEND_API", "run_id": run_id,
+                    "scope_id": config.scope_id, "package_id": config.package_id,
+                    "artifact_sha256": artifact.sha256, "plan_sha256": "c" * 64,
+                    "base_origin": "http://127.0.0.1:3000",
+                    "counts": {"PASS": 1, "FAIL": 0, "INCONCLUSIVE": 0},
+                    "cases": [case],
+                    "gate_scope": ("DECLARED_API_STATUS_ASSERTIONS_ONLY" if status_only
+                                   else "DECLARED_API_RESPONSE_ASSERTIONS_ONLY"),
+                    "security_verdict": None,
+                }
+                (api_dir / f"{run_id}.json").write_text(json.dumps(summary), encoding="utf-8")
+                return evidence.evidence_id
+
+            legacy_id = save_run(summary_digest=digest)
+            wrong_exchange_id = save_run(exchange_digest="0" * 64, summary_digest=digest)
+            missing_id = save_run()
+            mismatched_path_id = save_run(summary_digest=digest, summary_path="/v1/other")
+            status_only_id = save_run(summary_digest=digest, status_only=True)
+            invalid_status_json_id = save_run(summary_digest=digest, status_only=True,
+                                              legacy_json=True)
+            with patch("harness.dashboard.inspect_apk", return_value=artifact):
+                html = render_index(config).decode("utf-8")
+            self.assertIn(legacy_id, html)
+            self.assertNotIn(wrong_exchange_id, html)
+            self.assertNotIn(missing_id, html)
+            self.assertNotIn(mismatched_path_id, html)
+            self.assertIn(status_only_id, html)
+            self.assertNotIn(invalid_status_json_id, html)
+            self.assertIn("Status only (legacy)", html)
+            self.assertIn("4 invalid or out-of-scope run(s) excluded", html)
+            self.assertNotIn(digest, html)
+            self.assertNotIn("private-api-value", html)
+            self.assertNotIn("private-api-token", html)
+
     def test_external_tool_metadata_is_separate_from_gate_and_raw_content(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             config = config_for(Path(tmp))

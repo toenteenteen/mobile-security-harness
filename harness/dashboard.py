@@ -367,10 +367,12 @@ def _checked_api_summary(config: ScopeConfig, path: Path, artifact: object,
             summary.get("scope_id") != config.scope_id,
             summary.get("package_id") != config.package_id,
             summary.get("artifact_sha256") != artifact.sha256,
-            summary.get("gate_scope") != "DECLARED_API_RESPONSE_ASSERTIONS_ONLY",
+            summary.get("gate_scope") not in {"DECLARED_API_RESPONSE_ASSERTIONS_ONLY",
+                                              "DECLARED_API_STATUS_ASSERTIONS_ONLY"},
             summary.get("security_verdict") is not None,
     )):
         raise DashboardError("API run differs from selected scope or APK")
+    status_only = summary["gate_scope"] == "DECLARED_API_STATUS_ASSERTIONS_ONLY"
     plan_sha = summary.get("plan_sha256")
     if not isinstance(plan_sha, str) or not SHA256.fullmatch(plan_sha):
         raise DashboardError("Invalid API plan hash")
@@ -390,7 +392,7 @@ def _checked_api_summary(config: ScopeConfig, path: Path, artifact: object,
         observed = case.get("observed_status")
         error = case.get("error_code")
         evidence_id = case.get("restricted_evidence_id")
-        json_assertions = case.get("json_assertions")
+        json_assertions = case.get("json_assertions", [] if status_only else None)
         if (not isinstance(case_id, str) or not API_CASE_ID.fullmatch(case_id)
                 or case_id in seen or method not in {"GET", "POST", "PUT", "PATCH", "DELETE"}
                 or not isinstance(case_path, str) or not case_path.startswith("/")
@@ -404,6 +406,8 @@ def _checked_api_summary(config: ScopeConfig, path: Path, artifact: object,
                 or case.get("response_decode_kind") not in {None, "base64_utf8_xor_json"}
                 or case.get("security_verdict") is not None):
             raise DashboardError("Invalid API case metadata")
+        if status_only and (json_assertions or case.get("response_decode_kind") is not None):
+            raise DashboardError("Status-only API run contains JSON assertions")
         seen.add(case_id)
         pointers: set[str] = set()
         for assertion in json_assertions:
@@ -422,6 +426,8 @@ def _checked_api_summary(config: ScopeConfig, path: Path, artifact: object,
         if (not record.restricted or context.run_id != path.stem
                 or context.attempt_id != case_id or context.test_id != case_id
                 or context.source_kind != "BACKEND_API"
+                or context.condition != ("DECLARED_HTTP_STATUS" if status_only
+                                         else "DECLARED_RESPONSE_ASSERTION")
                 or context.package_id != config.package_id
                 or context.artifact_sha256 != artifact.sha256
                 or context.policy_scope_id != config.scope_id
@@ -439,13 +445,30 @@ def _checked_api_summary(config: ScopeConfig, path: Path, artifact: object,
             response_body = b64decode(response.get("body_base64"), validate=True)
         except (TypeError, ValueError, Base64Error) as exc:
             raise DashboardError("Invalid API response encoding") from exc
+        # Older API runs put the response digest in the summary case; current
+        # runs put it inside restricted exchange evidence. Verify either layout
+        # against the bytes, and reject conflicting or missing digests.
+        if "body_sha256" in response:
+            body_digest = response["body_sha256"]
+            if ("response_body_sha256" in case
+                    and case["response_body_sha256"] != body_digest):
+                raise DashboardError("API response digests disagree")
+        elif "response_body_sha256" in case:
+            body_digest = case["response_body_sha256"]
+        else:
+            raise DashboardError("API response digest is missing")
+        if (not isinstance(body_digest, str) or not SHA256.fullmatch(body_digest)
+                or body_digest != sha256(response_body).hexdigest()):
+            raise DashboardError("API response digest differs from restricted evidence")
         status_met = observed == expected if observed is not None else None
         result = ("INCONCLUSIVE" if error else "PASS" if status_met and
                   all(item["matched"] for item in json_assertions) else "FAIL")
+        status_flag_valid = (case.get("status_assertion_met") == status_met
+                             if not status_only else
+                             "status_assertion_met" not in case or case["status_assertion_met"] == status_met)
         if (request.get("method") != method or request.get("path") != case_path
                 or response.get("status") != observed or exchange.get("error_code") != error
-                or case.get("status_assertion_met") != status_met
-                or response.get("body_sha256") != sha256(response_body).hexdigest()
+                or not status_flag_valid
                 or case.get("response_body_bytes") != len(response_body)
                 or case.get("assertion_result") != result):
             raise DashboardError("API result differs from restricted evidence")
@@ -458,7 +481,8 @@ def _checked_api_summary(config: ScopeConfig, path: Path, artifact: object,
             or any(type(summary["counts"].get(kind)) is not int for kind in counts)
             or summary["counts"] != counts):
         raise DashboardError("API run counts differ from cases")
-    return {"run_id": path.stem, "counts": counts, "cases": cases}
+    return {"run_id": path.stem, "counts": counts, "cases": cases,
+            "gate_scope": summary["gate_scope"]}
 
 
 def _api_runs_panel(config: ScopeConfig) -> str:
@@ -486,12 +510,13 @@ def _api_runs_panel(config: ScopeConfig) -> str:
                 notice = "Selected signed APK unavailable; API summaries are hidden."
     entries = []
     for run in runs:
+        status_only = run["gate_scope"] == "DECLARED_API_STATUS_ASSERTIONS_ONLY"
         cases = "".join(
             "<tr>"
             f"<td><code>{_h(case['id'])}</code></td>"
             f"<td>{_verdict_pill(case['result'])}</td>"
             f"<td>{_h(case['expected'])}</td><td>{_h(case['observed'] if case['observed'] is not None else '—')}</td>"
-            f"<td>{_h(case['json_matched'])} / {_h(case['json_total'])}</td>"
+            f"<td>{'Status only' if status_only else _h(case['json_matched']) + ' / ' + _h(case['json_total'])}</td>"
             f"<td><code>{_h(case['evidence_id'])}</code></td>"
             "</tr>"
             for case in run["cases"]
@@ -501,9 +526,10 @@ def _api_runs_panel(config: ScopeConfig) -> str:
             "<details class='panel'><summary class='panel-body'>"
             f"<code>{_h(run['run_id'])}</code> · {_h(counts['PASS'])} pass / "
             f"{_h(counts['FAIL'])} fail / {_h(counts['INCONCLUSIVE'])} inconclusive"
+            f" · {'Status only (legacy)' if status_only else 'Response and JSON assertions'}"
             "</summary><div class='table-scroll'><table><caption class='sr-only'>API response cases</caption>"
             "<thead><tr><th>Case</th><th>Assertion</th><th>Expected HTTP</th>"
-            "<th>Observed HTTP</th><th>JSON checks</th><th>Restricted evidence ID</th></tr></thead>"
+            "<th>Observed HTTP</th><th>Assertion mode / JSON checks</th><th>Restricted evidence ID</th></tr></thead>"
             f"<tbody>{cases}</tbody></table></div></details>"
         )
     content = "".join(entries) if entries else (
@@ -513,7 +539,8 @@ def _api_runs_panel(config: ScopeConfig) -> str:
     return (
         "<section class='section' aria-labelledby='api-runs-title'><div class='section-head'><div>"
         "<h2 id='api-runs-title'>Backend API response checks</h2>"
-        "<p>APK and HTTP status evidence rechecked; JSON match flags are recorded results. "
+        "<p>APK and HTTP status evidence rechecked. Status-only legacy runs are labeled; "
+        "JSON match flags in response-assertion runs are recorded results. "
         "Response assertions do not change the mobile run gate or establish a security verdict."
         + omitted + "</p></div></div>" + content + "</section>"
     )

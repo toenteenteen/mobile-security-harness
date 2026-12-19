@@ -131,7 +131,7 @@ The CLI requires an explicit upload flag for each call:
 python -B -m harness mobsf scan --apk artifacts/uat.apk --apk-root artifacts --expected-package com.example.authorizedapp --url http://127.0.0.1:8000 --key-env MOBSF_API_KEY --allow-upload
 ```
 
-No private service was available for a live scan in this lab. This command is a documented interface, not a recorded target result.
+A private v4.6.9 service scan of the signed DVBA benchmark APK completed on 2026-12-19 through the scoped scan_scoped_apk adapter. The report identity matched the signed APK by SHA-256 and MD5; the adapter imported 81 scanner candidates, reported zero malformed modeled fields and 39 unsupported sections observed in the ephemeral importer result, and kept security_verdict null. This validates static scan integration for that local benchmark only; no candidate is a confirmed security finding.
 
 ```python
 from harness.mobsf_adapter import MobSFClient, MobSFConnection

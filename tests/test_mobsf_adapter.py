@@ -304,6 +304,78 @@ class EndpointPolicyTests(unittest.TestCase):
 
 
 class FakeRESTContractTests(unittest.TestCase):
+    def test_scan_response_uses_configured_report_bound(self) -> None:
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            apk = root / "lab.apk"
+            apk_bytes = b"PK\x03\x04synthetic-large-scan-response"
+            apk.write_bytes(apk_bytes)
+            expected_md5 = hashlib.md5(apk_bytes, usedforsecurity=False).hexdigest()
+            report = json.dumps(_report(apk_bytes)).encode("utf-8")
+            for padding, cap, accepted in ((300_000, 400_000, True),
+                                           (3_000, 1024, False)):
+                with self.subTest(padding=padding, cap=cap):
+                    scan_payload = json.dumps(
+                        {"status": "ok", "details": "x" * padding}).encode("utf-8")
+                    seen: list[str] = []
+
+                    class Handler(BaseHTTPRequestHandler):
+                        def do_POST(self):  # type: ignore[override]
+                            length = int(self.headers.get("Content-Length", "0"))
+                            self.rfile.read(length)
+                            seen.append(self.path)
+                            if self.path == "/api/v1/upload":
+                                payload = json.dumps(
+                                    {"hash": expected_md5, "scan_type": "apk",
+                                     "file_name": "target.apk"}).encode("utf-8")
+                            elif self.path == "/api/v1/scan":
+                                payload = scan_payload
+                            elif self.path == "/api/v1/report_json":
+                                payload = report
+                            else:
+                                self.send_error(404)
+                                return
+                            self.send_response(200)
+                            self.send_header("Content-Type", "application/json")
+                            self.send_header("Content-Length", str(len(payload)))
+                            self.end_headers()
+                            try:
+                                self.wfile.write(payload)
+                            except BrokenPipeError:
+                                pass
+
+                        def log_message(self, *_args):  # type: ignore[override]
+                            pass
+
+                    server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+                    thread = threading.Thread(target=server.serve_forever, daemon=True)
+                    thread.start()
+                    try:
+                        connection = MobSFConnection(
+                            f"http://127.0.0.1:{server.server_port}",
+                            "MOBSF_TEST_KEY", allow_upload=True,
+                            timeout_seconds=5, max_report_bytes=cap)
+                        with patch.dict(os.environ, {"MOBSF_TEST_KEY": "synthetic-key"}):
+                            if accepted:
+                                result = MobSFClient(connection).scan_apk(
+                                    apk, allowed_artifact_root=root,
+                                    expected_package="com.example.lab")
+                                self.assertEqual(result.validation_kind, "IMPORT")
+                                self.assertIsNone(result.verdict)
+                            else:
+                                with self.assertRaisesRegex(MobSFError, "size limit"):
+                                    MobSFClient(connection).scan_apk(
+                                        apk, allowed_artifact_root=root,
+                                        expected_package="com.example.lab")
+                        expected_paths = ["/api/v1/upload", "/api/v1/scan"]
+                        if accepted:
+                            expected_paths.append("/api/v1/report_json")
+                        self.assertEqual(seen, expected_paths)
+                    finally:
+                        server.shutdown()
+                        server.server_close()
+                        thread.join(timeout=2)
+
     def test_upload_scan_report_sequence_and_no_verdict(self) -> None:
         with TemporaryDirectory() as directory:
             root = Path(directory)

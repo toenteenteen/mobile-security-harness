@@ -512,7 +512,8 @@ class MobSFClient:
         form = urlencode({"hash": scan_hash, "scan_type": "apk",
                           "file_name": file_name}).encode("ascii")
         scan = _json_object(self._post("/api/v1/scan", form,
-                                      "application/x-www-form-urlencoded", limit=256 * 1024))
+                                      "application/x-www-form-urlencoded",
+                                      limit=self.connection.max_report_bytes))
         if scan.get("status") == "error" or scan.get("status") == "failed":
             raise MobSFError("MobSF scan did not complete")
         report_form = urlencode({"hash": scan_hash}).encode("ascii")

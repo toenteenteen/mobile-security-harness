@@ -50,8 +50,11 @@ python -B -m harness tools mobsf --config configs/lab.example.json \
 This path independently checks package, signature, and APK hash before upload,
 then binds the returned report to those bytes. It saves only candidate counts,
 an aggregate candidate digest, and identity metadata; the API key and raw MobSF report are not
-retained. The REST contract has fake-server tests, but no real MobSF service
-scan has yet been observed in this project. See [MobSF details](MOBSF.md).
+retained. The REST contract has fake-server tests. A private live scan of the signed
+DVBA benchmark APK through the v4.6.9 service completed on WSL Docker:
+identity and report digest matched, and 81 scanner candidates were imported
+with security_verdict null. Thirty-nine report sections remain unsupported by
+the adapter; candidate counts do not establish findings or complete coverage. See [MobSF details](MOBSF.md).
 
 ## Appium: synthetic UI observation
 
