@@ -35,6 +35,11 @@ _ATTRIBUTE = re.compile(
     r"(?P<name>[A-Za-z][A-Za-z0-9]*)"
     r"(?:\(0x[0-9a-fA-F]+\))?=(?P<value>.*)$"
 )
+_RESOURCE_REF = re.compile(r"@(?P<id>0x[0-9a-fA-F]{8})\b")
+_RESOURCE_ENTRY = re.compile(r"^\s*resource\s+(?P<id>0x[0-9a-fA-F]{8})\s+(?P<type>[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)(?:\s|$)")
+_RESOURCE_FILE = re.compile(r"^\s*\([^)]*\)\s+\(file\)\s+(?P<path>\S+)\s+type=XML(?:\s|$)")
+_XML_ELEMENT = re.compile(r"^(?P<indent>\s*)E:\s+(?P<name>[A-Za-z][A-Za-z0-9-]*)(?:\s|$)")
+_XML_ATTRIBUTE = re.compile(r"^\s*A:\s+(?P<name>[A-Za-z][A-Za-z0-9-]*)=(?P<value>.*)$")
 
 
 def _pinned_aapt2() -> Path:
@@ -100,6 +105,92 @@ def parse_application_attributes(xmltree: str) -> dict[str, list[str]]:
     if applications != 1:
         raise StaticCheckError(f"Expected one <application> element, observed {applications}")
     return attributes
+
+
+def _network_config_resource_path(resource_dump: str, resource_id: str) -> str:
+    """Resolve one compiled XML resource ID without guessing from its name."""
+    if len(resource_dump.encode("utf-8")) > MAX_DUMP_BYTES:
+        raise StaticCheckError("Resource table dump exceeds the 2 MB inspection limit")
+    in_entry = False
+    paths: set[str] = set()
+    for line in resource_dump.splitlines():
+        entry = _RESOURCE_ENTRY.match(line)
+        if entry:
+            in_entry = (entry.group("id").lower() == resource_id.lower()
+                        and entry.group("type").startswith("xml/"))
+            continue
+        if in_entry:
+            file_entry = _RESOURCE_FILE.match(line)
+            if file_entry:
+                paths.add(file_entry.group("path"))
+    if len(paths) != 1:
+        raise StaticCheckError("Network Security Config resource ID has no unique XML file")
+    path = next(iter(paths))
+    if not re.fullmatch(r"res/xml(?:-[A-Za-z0-9]+)?/[A-Za-z0-9_.-]+\.xml", path):
+        raise StaticCheckError("Network Security Config resource path is unsupported")
+    return path
+
+
+def parse_network_security_config(xmltree: str) -> dict[str, Any]:
+    """List explicit compiled NSC declarations, without inferring runtime traffic."""
+    if len(xmltree.encode("utf-8")) > MAX_DUMP_BYTES:
+        raise StaticCheckError("Network Security Config dump exceeds the 2 MB inspection limit")
+    stack: list[tuple[int, str]] = []
+    roots = 0
+    cleartext: list[dict[str, Any]] = []
+    user_anchors: list[dict[str, Any]] = []
+    for line in xmltree.splitlines():
+        element = _XML_ELEMENT.match(line)
+        if element:
+            depth = len(element.group("indent"))
+            while stack and stack[-1][0] >= depth:
+                stack.pop()
+            name = element.group("name")
+            if not stack:
+                if name != "network-security-config":
+                    raise StaticCheckError("Compiled XML is not a Network Security Config")
+                roots += 1
+            stack.append((depth, name))
+            continue
+        attribute = _XML_ATTRIBUTE.match(line)
+        if not attribute or not stack:
+            continue
+        names = [name for _, name in stack]
+        scope = "debug-overrides" if "debug-overrides" in names else (
+            "domain-config" if "domain-config" in names else (
+                "base-config" if "base-config" in names else "other"
+            )
+        )
+        if attribute.group("name") == "cleartextTrafficPermitted" and names[-1] in {"base-config", "domain-config"}:
+            value = _parse_boolean(attribute.group("value"))
+            if value is None:
+                raise StaticCheckError("Network Security Config cleartext value is not a boolean")
+            cleartext.append({"scope": scope, "value": value})
+        elif (attribute.group("name") == "src" and names[-1] == "certificates"
+              and "trust-anchors" in names):
+            source = attribute.group("value").split(" (Raw:", 1)[0].strip().strip('"')
+            if source == "user":
+                user_anchors.append({"scope": scope})
+    if roots != 1:
+        raise StaticCheckError(f"Expected one Network Security Config root, observed {roots}")
+    candidates = [
+        {"kind": "CLEARTEXT_PERMITTED", "scope": item["scope"]}
+        for item in cleartext if item["value"] is True
+    ]
+    candidates.extend(
+        {"kind": "USER_CA_TRUST", "scope": item["scope"]}
+        for item in user_anchors if item["scope"] != "debug-overrides"
+    )
+    return {
+        "cleartext_declarations": cleartext,
+        "user_trust_anchor_declarations": user_anchors,
+        "review_candidates": candidates,
+        "security_verdict": None,
+        "limitations": [
+            "Explicit configuration does not prove which network APIs or destinations the app uses",
+            "Domain inheritance, device API level, and runtime traffic require separate assessment",
+        ],
+    }
 
 
 def evaluate_manifest_attributes(
@@ -183,6 +274,39 @@ def inspect_manifest_flags(
         raise StaticCheckError("APK bytes changed during manifest collection")
     attributes = parse_application_attributes(xmltree)
     checks = evaluate_manifest_attributes(attributes, expectations, target_sdk=artifact.target_sdk)
+    network_config: dict[str, Any] = {"status": "NOT_DECLARED"}
+    network_config_xml: str | None = None
+    raw_references = attributes.get("networkSecurityConfig", [])
+    if raw_references:
+        try:
+            if len(raw_references) != 1:
+                raise StaticCheckError("Network Security Config reference is duplicated")
+            reference = _RESOURCE_REF.search(raw_references[0])
+            if not reference:
+                raise StaticCheckError("Network Security Config reference has no compiled resource ID")
+            resource_id = reference.group("id").lower()
+            resource_dump = _run_aapt2(
+                [str(aapt2), "dump", "resources", str(Path(apk_path).resolve())], timeout=30,
+            )
+            resource_path = _network_config_resource_path(resource_dump, resource_id)
+            network_config_xml = _run_aapt2(
+                [str(aapt2), "dump", "xmltree", str(Path(apk_path).resolve()),
+                 "--file", resource_path], timeout=20,
+            )
+            network_config = {
+                "status": "PARSED", "resource_id": resource_id,
+                "resource_path": resource_path,
+                "resource_table_dump_sha256": hashlib.sha256(resource_dump.encode("utf-8")).hexdigest(),
+                "xml_dump_sha256": hashlib.sha256(network_config_xml.encode("utf-8")).hexdigest(),
+                **parse_network_security_config(network_config_xml),
+            }
+        except StaticCheckError as exc:
+            network_config = {
+                "status": "UNRESOLVED", "reason": str(exc),
+                "security_verdict": None, "review_candidates": [],
+            }
+    if sha256_file(Path(apk_path)) != artifact.sha256:
+        raise StaticCheckError("APK bytes changed during static collection")
     result = {
         "source_kind": "STATIC_ARTIFACT", "dimension": "ARTIFACT",
         "artifact_sha256": artifact.sha256, "package_id": artifact.package_id,
@@ -194,6 +318,7 @@ def inspect_manifest_flags(
                       "binary_sha256": sha256_file(aapt2)},
         "manifest_dump_sha256": hashlib.sha256(xmltree.encode("utf-8")).hexdigest(),
         "network_security_config_declared": bool(attributes.get("networkSecurityConfig")),
+        "network_security_config": network_config,
         "checks": checks,
         "masvs_control_verdict": None,
         "limitations": [
@@ -203,4 +328,6 @@ def inspect_manifest_flags(
     }
     if include_manifest_dump:
         result["manifest_dump"] = xmltree
+        if network_config_xml is not None:
+            result["network_security_config_dump"] = network_config_xml
     return result

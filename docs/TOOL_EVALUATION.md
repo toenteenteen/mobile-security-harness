@@ -1,12 +1,13 @@
 # Mobile security tool fit assessment
 
-Reviewed 2026-12-06 (Asia/Bangkok). This is a **capability and integration-fit
-assessment**, not a speed, detection-rate, false-positive, or target-app
-benchmark. The project baseline is commit `bc72684`. Upstream capabilities
-come from the maintainers' documentation linked below; project status comes
-from the local implementation and [validation record](VALIDATION.md). An
-upstream feature is not a validated feature of this harness merely because an
-adapter or CLI command exists.
+Originally reviewed 2026-12-06 (Asia/Bangkok) against commit `bc72684` as a
+**capability and integration-fit assessment**. The 2026-12-19 update adds a
+measured run against the deliberately vulnerable DVBA local lab below. It is
+not a comparative detection-rate study or a claim of complete client/server
+coverage. Upstream capabilities come from the maintainers' documentation
+linked below; project status comes from the local implementation and
+[validation record](VALIDATION.md). An upstream feature is not a validated
+feature of this harness merely because an adapter or CLI command exists.
 
 ## Decision rubric
 
@@ -22,8 +23,10 @@ For each tool, ask three separate questions:
 
 `High`, `Medium`, and `Low` in the table are documented-fit judgments against
 those questions, **not measured effectiveness scores**. They cannot be added
-into an overall ranking. No authorized FULL/NO_PROTECTION target APK, UAT
-backend, or side-by-side tool run was supplied.
+into an overall ranking. At the 2026-12-06 baseline, no authorized
+FULL/NO_PROTECTION target APK, UAT backend, or side-by-side tool run was
+supplied. The later DVBA lab run was a single-app acceptance check, not a
+side-by-side benchmark of these tools.
 
 | Tool | Documented advantage over the baseline | Additional coverage | Controlled integration fit | Project evidence at baseline | Decision |
 | --- | --- | --- | --- | --- | --- |
@@ -43,6 +46,66 @@ warns that tool output can contain both false positives and false negatives;
 an imported finding is a candidate until the scoped test supplies independent
 evidence.
 
+## Base harness decision after the DVBA lab run
+
+Keep this repository as the coordinator for scope, artifact/device identity,
+execution, evidence, and reporting. Add specialized tools behind bounded
+adapters; do not adopt any one scanner as the assessment ledger. This decision
+is based on the different jobs the tools perform: [MobSF](https://mobsf.github.io/Mobile-Security-Framework-MobSF/)
+offers static and dynamic analysis and REST integration;
+[Appium drivers](https://appium.io/docs/en/latest/ecosystem/drivers/) automate
+Android and iOS UI flows; [Frida](https://frida.re/docs/home/) instruments
+runtime behavior; and [OWASP MASVS/MASTG](https://mas.owasp.org/MASTG/0x04b-Mobile-App-Security-Testing/)
+provides a test baseline that includes mobile and backend/API analysis. For
+Android IPC, [drozer](https://github.com/ReversecLabs/drozer) is a candidate
+because it interacts with app components from another app's UID. For network
+observation, [mitmproxy](https://docs.mitmproxy.org/stable/) is a candidate;
+neither supplies the scope and evidence checks by itself. Backend assertions
+should be explicit and map authentication/authorization cases to the
+[OWASP API Security Top 10](https://api-security.owasp.org/editions/2023/en/0x11-t10/).
+
+The DVBA run demonstrated these limits of the pre-upgrade implementation at
+commit `15aedc6`:
+
+| Surface | Measured result | Upgrade criterion |
+| --- | --- | --- |
+| External APK execution | Signed, scoped DVBA APK passed inventory, but `harness plan` rejected it because the runner accepts only the source-controlled synthetic package. | A separate authorized-APK lane must bind the signed artifact, installed bytes, device, workflow, and assertion before execution. |
+| Android manifest/network policy | Three compiled-manifest flags ran; the network security config was not resolved, so the cleartext check was inconclusive despite independently observed local-lab HTTP use. | Parse the compiled network policy and distinguish declaration, effective policy, and observed traffic. |
+| Exported component action | MCP matched a declared exported activity but reported `BLOCKED` and unknown foreground state; Android subsequently showed that activity resumed. | Repair foreground observation and timing, then retest with positive and negative controls. Do not infer authorization bypass from launch alone. |
+| Client runtime | An independent, process-scoped log observation found a sensitive authentication token after a seeded lab login. The synthetic-only harness log runner could not execute this flow. | Run registered external-APK workflows with bounded collection and an independently defined assertion. Keep raw secrets private. |
+| Backend/API | A separate local-lab exchange reproduced an authentication-token forgery; the harness has no backend assertion runner. A changed account identifier on one tested route did not change the returned account. | Add host-bound API cases with positive/negative controls and private evidence. Do not generalize one route's result to other endpoints. |
+| Tool adapters | No real MobSF service scan or successful Frida hook was part of this run. | Validate each live adapter before advertising operational coverage; imported candidates must retain a null security verdict until corroborated. |
+
+These are **three independently observed DVBA issue topics** and several
+harness gaps, not an exhaustive assessment or a six-vulnerability count.
+
+## Upgrade state after the DVBA acceptance check
+
+The new `client-observe` command provides a narrow external signed-APK lane:
+it checks installed bytes before and after a registered UI workflow, captures
+bounded app-PID logs, and returns observation metadata with no security
+verdict. The Network Security Config parser now resolves compiled XML and
+reports cleartext and user CA declarations as review candidates; the
+three-flag manifest gate still remains inconclusive when a config can
+override the manifest flag. The foreground parser now accepts Android's
+colon and equals resumed-activity formats. The `api run` command and optional
+startup-bound MCP `api_run` tool execute operator-authored response assertions
+against an allowlisted origin and retain exchanges as restricted evidence.
+
+These changes passed local contract tests and bounded DVBA smoke checks. The
+signed DVBA APK's compiled Network Security Config was parsed; the exported
+activity retest moved from unknown foreground to a confirmed in-scope launch;
+and the client observer verified installed bytes around an unauthenticated
+screen workflow and an idle manual window. Neither client smoke repeated the
+previous login token leak because no credentials were entered. The API lane
+ran four declared response assertions against the local backend: the three
+controls matched, while the forged-token denial assertion failed. The decoded
+response was independently reviewed in restricted evidence. These narrow
+lanes do not make the synthetic suite a general target-app assessment or
+automatically convert a mismatch into a confirmed issue. The workbench
+inventory now surfaces parsed Network Security Config candidates. See
+[client observation](CLIENT_OBSERVE.md) and [backend API checks](API_CHECKS.md).
+
 ## Integration implemented after the baseline
 
 The [external tools guide](TOOLS.md) now gives one `tools` CLI namespace for a
@@ -53,7 +116,10 @@ scope-bound MCP server also exposes typed actions for all three; MobSF upload
 requires an explicit private origin and opt-in at server startup. None of
 these outputs enters PASS/FAIL coverage. The new contracts pass local tests;
 there is still no real MobSF service scan, new scoped Appium live session,
-successful Frida hook, Mac emulator run, or target-app assessment.
+successful Frida hook, or Mac emulator run. The original DVBA client login
+finding was reproduced separately where the synthetic-only runner could not
+execute the app; the new client observation lane has only an unauthenticated
+and idle-window live smoke so far.
 
 ## Integration order and acceptance checks
 

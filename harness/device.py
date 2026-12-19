@@ -181,7 +181,7 @@ class ADBDevice:
         raw = self.command("shell", "dumpsys", "activity", "activities", timeout=15, max_output=300_000)
         output = raw.decode("utf-8", errors="replace")
         for label in ("topResumedActivity", "mResumedActivity"):
-            matches = re.findall(rf"\b{label}=ActivityRecord\{{[^\n}}]*?\s([A-Za-z0-9_.]+)/", output)
+            matches = re.findall(rf"\b{label}\s*[:=]\s*ActivityRecord\{{[^\n}}]*?\s([A-Za-z0-9_.]+)/", output)
             packages = set(matches)
             if packages:
                 if len(packages) != 1:

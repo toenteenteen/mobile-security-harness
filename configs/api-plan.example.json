@@ -1,0 +1,28 @@
+{
+  "schema_version": 1,
+  "scope_id": "approved-api-lab",
+  "artifact_sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+  "base_url": "http://127.0.0.1:3000",
+  "cases": [
+    {
+      "id": "anonymous_profile_denied",
+      "method": "GET",
+      "path": "/v1/profile",
+      "expect_status": 401,
+      "timeout_seconds": 5
+    },
+    {
+      "id": "test_account_profile_allowed",
+      "method": "GET",
+      "path": "/v1/profile",
+      "headers": {
+        "Authorization": {
+          "env": "HARNESS_TEST_API_TOKEN",
+          "prefix": "Bearer "
+        }
+      },
+      "expect_status": 200,
+      "timeout_seconds": 5
+    }
+  ]
+}

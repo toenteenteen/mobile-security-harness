@@ -7,9 +7,14 @@ scope and origin checks. Raw captures are never served.
 
 from __future__ import annotations
 
+from base64 import b64decode
+from binascii import Error as Base64Error
+from hashlib import sha256
 from html import escape
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import hmac
+import ipaddress
+import json
 from pathlib import Path
 import re
 import secrets
@@ -17,7 +22,8 @@ import sqlite3
 from threading import Lock
 from urllib.parse import parse_qs, urlsplit
 
-from .config import ScopeConfig
+from .artifact import inspect_apk
+from .config import ConfigError, ScopeConfig
 from .coverage import AssessmentPlan
 from .evaluation import AttemptStore
 from .evidence import EvidenceStore, redact_text
@@ -32,6 +38,13 @@ EVIDENCE_ID = re.compile(r"^[0-9a-f]{32}$")
 MAX_RUNS = 50
 MAX_FORM_BYTES = 4096
 MAX_VISIBLE_PERMISSIONS = 300
+MAX_API_RUNS = 20
+MAX_API_SUMMARY_BYTES = 128_000
+MAX_CLIENT_RUNS = 20
+MAX_CLIENT_SUMMARY_BYTES = 32_000
+API_CASE_ID = re.compile(r"[a-z][a-z0-9_-]{0,63}\Z")
+API_POINTER = re.compile(r"/(?:[A-Za-z0-9_-]{1,40})(?:/[A-Za-z0-9_-]{1,40}){0,7}\Z")
+SHA256 = re.compile(r"[0-9a-f]{64}\Z")
 
 
 class DashboardError(ValueError):
@@ -317,6 +330,327 @@ def _tool_observations_panel(config: ScopeConfig) -> str:
         "<h2 id='tools-title'>External tool observations</h2>"
         "<p>Stored scanner and instrumentation metadata; these do not change a run gate."
         + invalid + "</p></div></div>" + content + "</section>"
+    )
+
+
+def _checked_api_origin(config: ScopeConfig, value: object) -> None:
+    if not isinstance(value, str):
+        raise DashboardError("Invalid API origin")
+    try:
+        parsed = urlsplit(value)
+        port = parsed.port
+        config.validate_url(value)
+        host = parsed.hostname or ""
+        try:
+            loopback = ipaddress.ip_address(host).is_loopback
+        except ValueError:
+            loopback = host == "localhost"
+        if (parsed.scheme not in {"http", "https"} or parsed.username or parsed.password
+                or parsed.path not in {"", "/"} or parsed.query or parsed.fragment
+                or port == 0 or (parsed.scheme == "http" and not loopback)):
+            raise DashboardError("Invalid API origin")
+    except (ConfigError, ValueError) as exc:
+        raise DashboardError("API origin is outside the selected scope") from exc
+
+
+def _checked_api_summary(config: ScopeConfig, path: Path, artifact: object,
+                         store: EvidenceStore) -> dict:
+    """Recheck response metadata against selected APK and restricted exchange evidence."""
+    if (not path.is_file() or path.is_symlink() or not RUN_ID.fullmatch(path.stem)
+            or path.stat().st_size > MAX_API_SUMMARY_BYTES):
+        raise DashboardError("Invalid API run file")
+    summary = json.loads(path.read_text(encoding="utf-8"))
+    if not isinstance(summary, dict) or any((
+            type(summary.get("schema_version")) is not int or summary["schema_version"] != 1,
+            summary.get("source_kind") != "BACKEND_API",
+            summary.get("run_id") != path.stem,
+            summary.get("scope_id") != config.scope_id,
+            summary.get("package_id") != config.package_id,
+            summary.get("artifact_sha256") != artifact.sha256,
+            summary.get("gate_scope") != "DECLARED_API_RESPONSE_ASSERTIONS_ONLY",
+            summary.get("security_verdict") is not None,
+    )):
+        raise DashboardError("API run differs from selected scope or APK")
+    plan_sha = summary.get("plan_sha256")
+    if not isinstance(plan_sha, str) or not SHA256.fullmatch(plan_sha):
+        raise DashboardError("Invalid API plan hash")
+    _checked_api_origin(config, summary.get("base_origin"))
+    raw_cases = summary.get("cases")
+    if not isinstance(raw_cases, list) or not 1 <= len(raw_cases) <= 20:
+        raise DashboardError("Invalid API cases")
+    cases: list[dict] = []
+    seen: set[str] = set()
+    for case in raw_cases:
+        if not isinstance(case, dict):
+            raise DashboardError("Invalid API case")
+        case_id = case.get("case_id")
+        method = case.get("method")
+        case_path = case.get("path")
+        expected = case.get("expected_status")
+        observed = case.get("observed_status")
+        error = case.get("error_code")
+        evidence_id = case.get("restricted_evidence_id")
+        json_assertions = case.get("json_assertions")
+        if (not isinstance(case_id, str) or not API_CASE_ID.fullmatch(case_id)
+                or case_id in seen or method not in {"GET", "POST", "PUT", "PATCH", "DELETE"}
+                or not isinstance(case_path, str) or not case_path.startswith("/")
+                or len(case_path) > 1024 or type(expected) is not int
+                or not 100 <= expected <= 599
+                or (observed is not None and (type(observed) is not int or not 100 <= observed <= 599))
+                or error not in {None, "RESPONSE_LIMIT", "RESPONSE_HEADER_LIMIT", "TRANSPORT_ERROR", "RESPONSE_DECODE_ERROR"}
+                or not isinstance(evidence_id, str) or not EVIDENCE_ID.fullmatch(evidence_id)
+                or type(case.get("response_body_bytes")) is not int
+                or not isinstance(json_assertions, list) or len(json_assertions) > 8
+                or case.get("response_decode_kind") not in {None, "base64_utf8_xor_json"}
+                or case.get("security_verdict") is not None):
+            raise DashboardError("Invalid API case metadata")
+        seen.add(case_id)
+        pointers: set[str] = set()
+        for assertion in json_assertions:
+            if not isinstance(assertion, dict):
+                raise DashboardError("Invalid API JSON assertion")
+            pointer = assertion.get("pointer")
+            matched = assertion.get("matched")
+            if (not isinstance(pointer, str) or not API_POINTER.fullmatch(pointer)
+                    or pointer in pointers or matched not in {True, False, None}
+                    or (error is None and type(matched) is not bool)
+                    or (error is not None and matched is not None)):
+                raise DashboardError("Invalid API JSON assertion")
+            pointers.add(pointer)
+        record = store.load(evidence_id)
+        context = record.context
+        if (not record.restricted or context.run_id != path.stem
+                or context.attempt_id != case_id or context.test_id != case_id
+                or context.source_kind != "BACKEND_API"
+                or context.package_id != config.package_id
+                or context.artifact_sha256 != artifact.sha256
+                or context.policy_scope_id != config.scope_id
+                or context.policy_sha256 != plan_sha or not context.signed_apk_verified
+                or context.collection_scope != "http_exchange"
+                or context.capture_complete != (error is None)):
+            raise DashboardError("API evidence differs from selected scope or run")
+        exchange = json.loads(store.read_bytes(record))
+        if not isinstance(exchange, dict):
+            raise DashboardError("Invalid API exchange")
+        request, response = exchange.get("request"), exchange.get("response")
+        if not isinstance(request, dict) or not isinstance(response, dict):
+            raise DashboardError("Invalid API exchange")
+        try:
+            response_body = b64decode(response.get("body_base64"), validate=True)
+        except (TypeError, ValueError, Base64Error) as exc:
+            raise DashboardError("Invalid API response encoding") from exc
+        status_met = observed == expected if observed is not None else None
+        result = ("INCONCLUSIVE" if error else "PASS" if status_met and
+                  all(item["matched"] for item in json_assertions) else "FAIL")
+        if (request.get("method") != method or request.get("path") != case_path
+                or response.get("status") != observed or exchange.get("error_code") != error
+                or case.get("status_assertion_met") != status_met
+                or response.get("body_sha256") != sha256(response_body).hexdigest()
+                or case.get("response_body_bytes") != len(response_body)
+                or case.get("assertion_result") != result):
+            raise DashboardError("API result differs from restricted evidence")
+        cases.append({"id": case_id, "expected": expected, "observed": observed,
+                      "result": result, "json_matched": sum(item["matched"] is True for item in json_assertions),
+                      "json_total": len(json_assertions), "evidence_id": evidence_id})
+    counts = {kind: sum(item["result"] == kind for item in cases)
+              for kind in ("PASS", "FAIL", "INCONCLUSIVE")}
+    if (not isinstance(summary.get("counts"), dict)
+            or any(type(summary["counts"].get(kind)) is not int for kind in counts)
+            or summary["counts"] != counts):
+        raise DashboardError("API run counts differ from cases")
+    return {"run_id": path.stem, "counts": counts, "cases": cases}
+
+
+def _api_runs_panel(config: ScopeConfig) -> str:
+    root = config.evidence_root / "api-runs"
+    runs: list[dict] = []
+    excluded = 0
+    notice = ""
+    if root.is_dir() and not root.is_symlink():
+        paths = [path for path in root.glob("*.json") if path.is_file() and not path.is_symlink()
+                 and RUN_ID.fullmatch(path.stem)]
+        paths.sort(key=lambda path: path.stat().st_mtime, reverse=True)
+        paths = paths[:MAX_API_RUNS]
+        if paths:
+            try:
+                artifact = inspect_apk(config.artifact_path)
+                if not artifact.signature_verified or artifact.package_id != config.package_id:
+                    raise DashboardError("Selected APK identity is invalid")
+                store = EvidenceStore(config.evidence_root)
+                for path in paths:
+                    try:
+                        runs.append(_checked_api_summary(config, path, artifact, store))
+                    except (OSError, ValueError, KeyError, TypeError):
+                        excluded += 1
+            except (OSError, ValueError, RuntimeError):
+                notice = "Selected signed APK unavailable; API summaries are hidden."
+    entries = []
+    for run in runs:
+        cases = "".join(
+            "<tr>"
+            f"<td><code>{_h(case['id'])}</code></td>"
+            f"<td>{_verdict_pill(case['result'])}</td>"
+            f"<td>{_h(case['expected'])}</td><td>{_h(case['observed'] if case['observed'] is not None else '—')}</td>"
+            f"<td>{_h(case['json_matched'])} / {_h(case['json_total'])}</td>"
+            f"<td><code>{_h(case['evidence_id'])}</code></td>"
+            "</tr>"
+            for case in run["cases"]
+        )
+        counts = run["counts"]
+        entries.append(
+            "<details class='panel'><summary class='panel-body'>"
+            f"<code>{_h(run['run_id'])}</code> · {_h(counts['PASS'])} pass / "
+            f"{_h(counts['FAIL'])} fail / {_h(counts['INCONCLUSIVE'])} inconclusive"
+            "</summary><div class='table-scroll'><table><caption class='sr-only'>API response cases</caption>"
+            "<thead><tr><th>Case</th><th>Assertion</th><th>Expected HTTP</th>"
+            "<th>Observed HTTP</th><th>JSON checks</th><th>Restricted evidence ID</th></tr></thead>"
+            f"<tbody>{cases}</tbody></table></div></details>"
+        )
+    content = "".join(entries) if entries else (
+        f"<div class='empty'>{_h(notice or 'No validated API response runs for this scope yet.')}</div>"
+    )
+    omitted = f" {_h(excluded)} invalid or out-of-scope run(s) excluded." if excluded else ""
+    return (
+        "<section class='section' aria-labelledby='api-runs-title'><div class='section-head'><div>"
+        "<h2 id='api-runs-title'>Backend API response checks</h2>"
+        "<p>APK and HTTP status evidence rechecked; JSON match flags are recorded results. "
+        "Response assertions do not change the mobile run gate or establish a security verdict."
+        + omitted + "</p></div></div>" + content + "</section>"
+    )
+
+
+def _checked_client_summary(config: ScopeConfig, path: Path, artifact: object,
+                            store: EvidenceStore) -> dict:
+    """Check stored client observation context and raw-log integrity without rendering log text."""
+    if (not path.is_file() or path.is_symlink() or not EVIDENCE_ID.fullmatch(path.stem)
+            or path.stat().st_size > MAX_CLIENT_SUMMARY_BYTES):
+        raise DashboardError("Invalid client observation file")
+    summary = json.loads(path.read_text(encoding="utf-8"))
+    if not isinstance(summary, dict) or any((
+            summary.get("source_kind") != "LIVE_CLIENT_OBSERVATION",
+            summary.get("run_id") != path.stem,
+            summary.get("scope_id") != config.scope_id,
+            summary.get("package_id") != config.package_id,
+            summary.get("device_serial") != config.device_serial,
+            summary.get("artifact_sha256") != artifact.sha256,
+            summary.get("security_verdict") is not None,
+    )):
+        raise DashboardError("Client observation differs from selected scope or APK")
+    attempt_id = summary.get("attempt_id")
+    evidence_id = summary.get("restricted_evidence_id")
+    mode = summary.get("observation_mode")
+    expected = summary.get("expected_log_observation")
+    matches = summary.get("log_match_count")
+    capture_complete = summary.get("capture_complete")
+    identity_verified = summary.get("installed_identity_verified")
+    execution_state = summary.get("execution_state")
+    pattern_sha = summary.get("log_pattern_sha256")
+    if (not isinstance(attempt_id, str) or not EVIDENCE_ID.fullmatch(attempt_id)
+            or not isinstance(evidence_id, str) or not EVIDENCE_ID.fullmatch(evidence_id)
+            or mode not in {"MANUAL_WINDOW", "REGISTERED_WORKFLOW"}
+            or expected not in {"present", "absent"}
+            or type(matches) is not int or matches < 0
+            or type(capture_complete) is not bool or type(identity_verified) is not bool
+            or execution_state not in {"COMPLETED", "BLOCKED"}
+            or not isinstance(pattern_sha, str) or not SHA256.fullmatch(pattern_sha)):
+        raise DashboardError("Invalid client observation metadata")
+    manual = mode == "MANUAL_WINDOW"
+    if manual:
+        duration = summary.get("manual_seconds")
+        workflow_complete = summary.get("manual_window_completed")
+        workflow_label = "operator_manual"
+        if (type(duration) is not int or not 5 <= duration <= 60
+                or summary.get("workflow") is not None
+                or summary.get("workflow_sha256") is not None
+                or summary.get("workflow_completed") is not None
+                or type(workflow_complete) is not bool):
+            raise DashboardError("Invalid client manual window")
+    else:
+        workflow_label = summary.get("workflow")
+        workflow_complete = summary.get("workflow_completed")
+        workflow_sha = summary.get("workflow_sha256")
+        if (summary.get("manual_seconds") is not None
+                or summary.get("manual_window_completed") is not None
+                or not isinstance(workflow_label, str) or not workflow_label
+                or not isinstance(workflow_sha, str) or not SHA256.fullmatch(workflow_sha)
+                or type(workflow_complete) is not bool):
+            raise DashboardError("Invalid client workflow")
+    complete = bool(workflow_complete and capture_complete and identity_verified)
+    assertion_met = ((matches > 0 if expected == "present" else matches == 0)
+                     if complete else None)
+    if (summary.get("execution_state") != ("COMPLETED" if complete else "BLOCKED")
+            or summary.get("assertion_met") is not assertion_met):
+        raise DashboardError("Client observation status differs from its metadata")
+    record = store.load(evidence_id)
+    context = record.context
+    if (not record.restricted or context.run_id != path.stem
+            or context.attempt_id != attempt_id or context.test_id != "CLIENT-LOG-OBS"
+            or context.source_kind != "TARGET_APP" or context.condition != expected
+            or context.artifact_sha256 != artifact.sha256
+            or context.artifact_signer_sha256 != artifact.signer_sha256
+            or context.package_id != config.package_id
+            or context.device_serial != config.device_serial
+            or context.workflow != workflow_label
+            or context.checkpoint != "after_observation_window"
+            or context.control_event != mode or not context.capture_started
+            or context.capture_complete != capture_complete
+            or context.workflow_complete != workflow_complete
+            or context.identity_verified != identity_verified
+            or not context.signed_apk_verified):
+        raise DashboardError("Client evidence differs from selected scope or run")
+    store.read_bytes(record)
+    return {"run_id": path.stem, "mode": mode, "state": execution_state,
+            "expected": expected, "matches": matches,
+            "assertion": assertion_met, "evidence_id": evidence_id}
+
+
+def _client_runs_panel(config: ScopeConfig) -> str:
+    root = config.evidence_root / "client-runs"
+    runs: list[dict] = []
+    excluded = 0
+    notice = ""
+    if root.is_dir() and not root.is_symlink():
+        paths = [path for path in root.glob("*.json") if path.is_file() and not path.is_symlink()
+                 and EVIDENCE_ID.fullmatch(path.stem)]
+        paths.sort(key=lambda path: path.stat().st_mtime, reverse=True)
+        paths = paths[:MAX_CLIENT_RUNS]
+        if paths:
+            try:
+                artifact = inspect_apk(config.artifact_path)
+                if not artifact.signature_verified or artifact.package_id != config.package_id:
+                    raise DashboardError("Selected APK identity is invalid")
+                store = EvidenceStore(config.evidence_root)
+                for path in paths:
+                    try:
+                        runs.append(_checked_client_summary(config, path, artifact, store))
+                    except (OSError, ValueError, KeyError, TypeError):
+                        excluded += 1
+            except (OSError, ValueError, RuntimeError):
+                notice = "Selected signed APK unavailable; client summaries are hidden."
+    rows = "".join(
+        "<tr>"
+        f"<td><code>{_h(run['run_id'])}</code></td>"
+        f"<td>{_h(run['mode'])}</td><td>{_pill(run['state'], 'pass' if run['state'] == 'COMPLETED' else 'hold')}</td>"
+        f"<td>{_h(run['expected'])}</td><td>{_h(run['matches'])}</td>"
+        f"<td>{_h('Met' if run['assertion'] is True else 'Not met' if run['assertion'] is False else 'Unknown')}</td>"
+        f"<td><code>{_h(run['evidence_id'])}</code></td>"
+        "</tr>"
+        for run in runs
+    )
+    content = (
+        "<div class='table-scroll'><table><caption class='sr-only'>Scoped client observations</caption>"
+        "<thead><tr><th>Run</th><th>Mode</th><th>Execution</th><th>Expected log</th>"
+        "<th>Recorded matches</th><th>Assertion</th><th>Restricted evidence ID</th></tr></thead>"
+        f"<tbody>{rows}</tbody></table></div>"
+        if rows else f"<div class='empty'>{_h(notice or 'No validated client observations for this scope yet.')}</div>"
+    )
+    omitted = f" {_h(excluded)} invalid or out-of-scope run(s) excluded." if excluded else ""
+    return (
+        "<section class='section' aria-labelledby='client-runs-title'><div class='section-head'><div>"
+        "<h2 id='client-runs-title'>Client observations</h2>"
+        "<p>Selected APK and restricted log integrity checked. Match counts are stored observations, "
+        "not re-evaluated log searches or security verdicts."
+        + omitted + "</p></div></div>" + content + "</section>"
     )
 
 
@@ -817,7 +1151,8 @@ def render_index(config: ScopeConfig, *, status: str = "all") -> bytes:
         f"<p>Showing {_h(len(rows))} of {_h(len(available))} available runs. "
         "PASS and FAIL are revalidated from managed evidence on request.</p></div>"
         f"<nav class='filter' aria-label='Filter run status'>{filter_links}</nav></div>"
-        + table + "</section>" + _tool_observations_panel(config) + unavailable
+        + table + "</section>" + _client_runs_panel(config) + _api_runs_panel(config)
+        + _tool_observations_panel(config) + unavailable
     )
     return _layout("Mobile security runs", body)
 

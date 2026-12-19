@@ -9,9 +9,10 @@ import unittest
 from unittest.mock import patch
 
 from harness.config import ScopeConfig
+from harness.device import ADBDevice, DeviceError
 from harness.mobile_workbench import (
     WorkbenchError, _manifest_components, _match_deep_link, _permission_grants,
-    execute_action,
+    execute_action, collect_inventory,
 )
 
 
@@ -53,6 +54,84 @@ def config_for(root: Path) -> ScopeConfig:
 
 
 class MobileWorkbenchTests(unittest.TestCase):
+    def test_inventory_exposes_compiled_network_config_candidates(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            config = config_for(Path(tmp))
+            artifact = SimpleNamespace(
+                sha256="a" * 64, package_id=config.package_id, signature_verified=True,
+                version_name="1", version_code="1", min_sdk="26", target_sdk="29",
+                signer_sha256="b" * 64,
+            )
+            manifest = {
+                "artifact_sha256": artifact.sha256, "manifest_dump": XMLTREE,
+                "manifest_dump_sha256": "c" * 64, "collector": {"version": "test"},
+                "network_security_config_declared": True,
+                "network_security_config": {
+                    "status": "PARSED", "review_candidates": [
+                        {"kind": "CLEARTEXT_PERMITTED", "scope": "base-config"},
+                        {"kind": "USER_CA_TRUST", "scope": "base-config"},
+                    ], "security_verdict": None,
+                },
+                "checks": [],
+            }
+            with patch("harness.mobile_workbench.inspect_apk", return_value=artifact), \
+                 patch("harness.mobile_workbench.inspect_manifest_flags", return_value=manifest), \
+                 patch("harness.mobile_workbench.sha256_file", return_value=artifact.sha256), \
+                 patch("harness.mobile_workbench._obfuscation", return_value={"state": "UNKNOWN"}):
+                result = collect_inventory(config, include_device=False)
+            self.assertEqual(result["network_security_config"]["status"], "PARSED")
+            self.assertTrue({"NSC_CLEARTEXT_PERMITTED", "NSC_USER_CA_TRUST"}
+                            <= {item["id"] for item in result["candidates"]})
+            self.assertIsNone(result["security_verdict"])
+
+    def test_foreground_parser_accepts_android_activity_colon_and_equals(self) -> None:
+        for separator in (": ", "="):
+            with self.subTest(separator=separator):
+                state = (f"mResumedActivity{separator}ActivityRecord{{dd85af3 u0 "
+                         "com.example.bank/.EntryActivity t7}")
+                device = SimpleNamespace(command=lambda *args, **kwargs: state.encode())
+                self.assertEqual(ADBDevice.foreground_package(device), "com.example.bank")
+        ambiguous = ("mResumedActivity: ActivityRecord{a u0 com.example.bank/.EntryActivity t7}\n"
+                     "mResumedActivity: ActivityRecord{b u0 com.other/.Home t8}")
+        device = SimpleNamespace(command=lambda *args, **kwargs: ambiguous.encode())
+        with self.assertRaisesRegex(DeviceError, "Ambiguous foreground package"):
+            ADBDevice.foreground_package(device)
+
+    def test_component_action_recognizes_colon_resumed_activity(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            config = config_for(Path(tmp))
+            components = _manifest_components(XMLTREE, config.package_id, config.allowed_hosts)[0]
+            inventory = {"artifact": {"sha256": "a" * 64}, "components": components}
+            phase = {"started": False}
+
+            def command(*args, **kwargs):
+                if args[:3] == ("shell", "dumpsys", "activity"):
+                    package = config.package_id if phase["started"] else "com.android.launcher3"
+                    return (f"mResumedActivity: ActivityRecord{{dd85af3 u0 "
+                            f"{package}/.EntryActivity t7}}").encode()
+                if args[:3] == ("shell", "am", "start"):
+                    phase["started"] = True
+                    return b"Status: ok\nActivity: com.example.bank/.EntryActivity\n"
+                raise AssertionError(args)
+
+            device = SimpleNamespace(adb="adb", serial=config.device_serial,
+                                     ensure_online=lambda: None, command=command)
+            device.foreground_package = lambda: ADBDevice.foreground_package(device)
+            artifact = SimpleNamespace(sha256="a" * 64, package_id=config.package_id,
+                                       signature_verified=True)
+            with patch("harness.mobile_workbench.collect_inventory", return_value=inventory), \
+                 patch("harness.mobile_workbench.ADBDevice", return_value=device), \
+                 patch("harness.mobile_workbench.inspect_apk", return_value=artifact), \
+                 patch("harness.mobile_workbench.verify_installed_apk", return_value={"verified": True}):
+                result = execute_action(config, kind="activity",
+                                        target="com.example.bank.EntryActivity",
+                                        expected_artifact_sha256="a" * 64)
+            self.assertEqual(result["foreground_before"], "OTHER")
+            self.assertEqual(result["foreground_after"], "IN_SCOPE")
+            self.assertEqual(result["intent_resolution"], "MATCHED")
+            self.assertEqual(result["execution_state"], "COMPLETED")
+            self.assertTrue(result["postcondition_observed"])
+
     def test_action_and_category_limits_are_visible_per_filter(self) -> None:
         extras = "".join(
             f'                  E: action (line=60)\n'

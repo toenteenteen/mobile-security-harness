@@ -26,6 +26,22 @@ class FakeTools:
 
 
 class AgentTests(unittest.TestCase):
+    def test_api_mcp_requires_startup_plan_and_runs_once(self) -> None:
+        from harness.agent import AgentError, HarnessTools
+        disabled = HarnessTools()
+        with self.assertRaisesRegex(AgentError, "disabled"):
+            disabled.call("api_run", {})
+        frozen_scope = object()
+        with patch("harness.agent.load_config", return_value=frozen_scope), \
+             patch("harness.api_checks.load_api_plan", return_value=({}, "a" * 64)):
+            enabled = HarnessTools(config_path="scope.json", api_plan_path="api-plan.json")
+        with patch("harness.api_checks.run_api_plan", return_value={"counts": {"PASS": 1}}) as runner:
+            self.assertEqual(enabled.call("api_run", {})["counts"]["PASS"], 1)
+            with self.assertRaisesRegex(AgentError, "already ran"):
+                enabled.call("api_run", {})
+            runner.assert_called_once_with(frozen_scope, enabled.api_plan_path,
+                                           expected_plan_sha256="a" * 64)
+
     def test_replay_executes_typed_actions_and_checkpoints(self):
         tools = FakeTools()
         provider = ReplayProvider([
@@ -73,7 +89,7 @@ class AgentTests(unittest.TestCase):
             tools.call("ui_action", {"selector": {"text": "OK"}, "unexpected": "x"})
         with self.assertRaisesRegex(AgentError, "limit"):
             tools.call("catalog_query", {"limit": True})
-        self.assertEqual(len(tools.list_tools()), 16)
+        self.assertEqual(len(tools.list_tools()), 17)
         with self.assertRaisesRegex(AgentError, "unknown"):
             tools.call("audit_inventory", {"package": "com.outside.example"})
         with self.assertRaisesRegex(AgentError, "kind"):

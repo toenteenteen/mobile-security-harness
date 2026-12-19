@@ -104,12 +104,30 @@ def _parser() -> argparse.ArgumentParser:
     static_run.add_argument("--config", required=True, type=Path)
     static_run.add_argument("--policy", required=True, type=Path)
 
+    api = commands.add_parser("api", help="Run operator-authored backend response assertions")
+    api_sub = api.add_subparsers(dest="api_command", required=True)
+    api_run = api_sub.add_parser("run", help="Run one scope and APK-bound API plan")
+    api_run.add_argument("--config", required=True, type=Path)
+    api_run.add_argument("--plan", required=True, type=Path)
+
     plan = commands.add_parser("plan", help="Dry-run selected lab assessment plan")
     plan.add_argument("--config", required=True, type=Path)
 
     replay = commands.add_parser("replay", help="Replay a configured UI workflow on a selected device")
     replay.add_argument("--config", required=True, type=Path)
     replay.add_argument("--workflow", required=True)
+
+    client_observe = commands.add_parser(
+        "client-observe", help="Observe a registered workflow and app-PID logs for a verified installed APK")
+    client_observe.add_argument("--config", required=True, type=Path)
+    client_mode = client_observe.add_mutually_exclusive_group(required=True)
+    client_mode.add_argument("--workflow", help="Registered UI workflow")
+    client_mode.add_argument("--manual-seconds", type=int,
+                             help="5..60 second window for operator actions in the selected app")
+    client_observe.add_argument("--expected-artifact-sha256", required=True)
+    client_observe.add_argument("--log-pattern", required=True,
+                                help="Case-insensitive literal tokens with up to four .* wildcards")
+    client_observe.add_argument("--expect", choices=("present", "absent"), default="present")
 
     run = commands.add_parser("run", help="Execute the synthetic lab security suite and write evidence/reports")
     run.add_argument("--config", required=True, type=Path)
@@ -178,6 +196,7 @@ def _parser() -> argparse.ArgumentParser:
     mcp_serve.add_argument("--allow-mobsf-upload", action="store_true", help="Permit Claude/MCP to upload the selected APK")
     mcp_serve.add_argument("--allow-private-http", action="store_true", help="Allow HTTP to a non-loopback private IP")
     mcp_serve.add_argument("--appium-url", default="http://127.0.0.1:4723", help="Startup-bound loopback Appium origin")
+    mcp_serve.add_argument("--api-plan", type=Path, help="Operator-authored API plan bound at server startup")
 
     dashboard = commands.add_parser("dashboard", help="Serve the local scoped assessment workbench")
     dashboard.add_argument("--config", required=True, type=Path)
@@ -346,6 +365,9 @@ def main(argv: list[str] | None = None) -> int:
                                    "cli_detected": diagnosis["tools"]["appium"]["available"],
                                    "server_checked": False, "command": "tools appium",
                                    "result_kind": "UI_OBSERVATION"},
+                        "api": {"mode": "OPERATOR_AUTHORED_SCOPED_STATUS_ASSERTIONS",
+                                "command": "api run", "result_kind": "ASSERTION_RESULT",
+                                "security_verdict": None},
                     },
                     "note": "Availability and scanner observations do not establish a security verdict",
                 })
@@ -424,6 +446,12 @@ def main(argv: list[str] | None = None) -> int:
             result["policy_reference"] = str(args.policy.resolve()) if args.policy else None
             _emit(result)
             return 2 if any(check["verdict"] != "PASS" for check in result["checks"]) else 0
+        if args.command == "api":
+            from .api_checks import run_api_plan
+            from .config import load_config
+            result = run_api_plan(load_config(args.config), args.plan)
+            _emit(result)
+            return 0 if result["counts"]["FAIL"] == result["counts"]["INCONCLUSIVE"] == 0 else 2
         if args.command == "plan":
             from .config import load_config
             from .runner import plan_lab
@@ -433,6 +461,20 @@ def main(argv: list[str] | None = None) -> int:
             result = _replay(args.config, args.workflow)
             _emit(result)
             return 0 if result["workflow"]["completed"] else 2
+        if args.command == "client-observe":
+            from .client_observe import observe_client
+            from .config import load_config
+            result = observe_client(
+                load_config(args.config), workflow_name=args.workflow,
+                expected_artifact_sha256=args.expected_artifact_sha256,
+                log_pattern=args.log_pattern, expect=args.expect,
+                manual_seconds=args.manual_seconds,
+                on_capture_started=(lambda: print(
+                    f"App-PID capture active for {args.manual_seconds}s; interact with the selected app now.",
+                    file=sys.stderr)) if args.manual_seconds is not None else None,
+            )
+            _emit(result)
+            return 0 if result["execution_state"] == "COMPLETED" and result["assertion_met"] else 2
         if args.command == "run":
             from .config import load_config
             from .runner import run_lab
@@ -510,6 +552,8 @@ def main(argv: list[str] | None = None) -> int:
             return 0 if result["status"] == "COMPLETED" else 2
         if args.command == "mcp":
             from .mcp_server import serve_stdio
+            if args.api_plan and not args.config:
+                raise ValueError("--api-plan requires --config")
             if bool(args.mobsf_url) != bool(args.mobsf_key_env):
                 raise ValueError("--mobsf-url and --mobsf-key-env must be supplied together")
             if args.allow_mobsf_upload and (not args.config or not args.mobsf_url):
@@ -520,7 +564,8 @@ def main(argv: list[str] | None = None) -> int:
                 connection = MobSFConnection(args.mobsf_url, args.mobsf_key_env,
                                              allow_upload=args.allow_mobsf_upload,
                                              allow_private_http=args.allow_private_http)
-            serve_stdio(args.config, mobsf_connection=connection, appium_url=args.appium_url)
+            serve_stdio(args.config, mobsf_connection=connection, appium_url=args.appium_url,
+                        api_plan_path=args.api_plan)
             return 0
         if args.command == "dashboard":
             from .config import load_config

@@ -31,6 +31,13 @@ class EvidenceError(ValueError):
     """Evidence cannot be trusted or read under the configured policy."""
 
 
+def require_non_git_evidence_root(root: str | Path) -> None:
+    """Keep sensitive target captures out of any Git checkout, even ignored paths."""
+    resolved = Path(root).resolve()
+    if any((parent / ".git").exists() for parent in (resolved, *resolved.parents)):
+        raise EvidenceError("Sensitive evidence root must be outside a Git checkout")
+
+
 @dataclass(frozen=True)
 class EvidenceContext:
     run_id: str
@@ -76,7 +83,7 @@ class EvidenceContext:
         if not _ATTEMPT_RE.fullmatch(self.attempt_id):
             raise EvidenceError("attempt_id may contain only letters, digits, dots, dashes, and underscores")
         if self.source_kind not in {
-            "FIXTURE", "EMULATOR", "PHYSICAL_DEVICE", "TARGET_APP", "STATIC_ARTIFACT"
+            "FIXTURE", "EMULATOR", "PHYSICAL_DEVICE", "TARGET_APP", "STATIC_ARTIFACT", "BACKEND_API"
         }:
             raise EvidenceError("source_kind is unsupported")
         if self.source_kind == "STATIC_ARTIFACT":
@@ -89,6 +96,9 @@ class EvidenceContext:
                 raise EvidenceError("static artifact evidence requires a policy scope ID")
             if not self.signed_apk_verified:
                 raise EvidenceError("static artifact evidence requires verified APK signature provenance")
+        elif self.source_kind == "BACKEND_API":
+            if any(value is not None for value in (self.device_serial, self.workflow, self.checkpoint)):
+                raise EvidenceError("backend API evidence cannot claim device or workflow context")
         elif any(not isinstance(value, str) or not value.strip()
                  for value in (self.device_serial, self.workflow, self.checkpoint)):
             raise EvidenceError("device_serial, workflow and checkpoint are required for non-static evidence")
@@ -155,9 +165,11 @@ class EvidenceStore:
             child = self.root / name
             if child.is_symlink():
                 raise EvidenceError(f"{name} may not be a symlink")
-            child.mkdir(exist_ok=True)
+            child.mkdir(mode=0o700 if name == "restricted" else 0o755, exist_ok=True)
             if child.resolve(strict=True).parent != self.root:
                 raise EvidenceError(f"{name} escapes evidence root")
+            if name == "restricted" and os.name != "nt":
+                child.chmod(0o700)
 
     def _path(self, relative_path: str, *, must_exist: bool) -> Path:
         candidate = Path(relative_path)
@@ -190,10 +202,10 @@ class EvidenceStore:
         folder = "restricted" if restricted else "sanitized"
         relative_path = f"{folder}/{evidence_id}.txt"
         content_path = self._path(relative_path, must_exist=False)
-        with content_path.open("xb") as output:
+        flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0)
+        descriptor = os.open(content_path, flags, 0o600)
+        with os.fdopen(descriptor, "wb") as output:
             output.write(payload)
-        if restricted and os.name != "nt":
-            content_path.chmod(0o600)
         record = EvidenceRecord(
             evidence_id=evidence_id,
             context=context,
@@ -227,6 +239,12 @@ class EvidenceStore:
             restricted=False,
             derivative_of=original.evidence_id,
         )
+
+    def capture_restricted_text(self, context: EvidenceContext, text: str) -> EvidenceRecord:
+        """Retain sensitive original evidence without a potentially unsafe public derivative."""
+        if not isinstance(text, str):
+            raise EvidenceError("text evidence must be a string")
+        return self._write_record(context, text, restricted=True, derivative_of=None)
 
     def capture_binary(
         self,

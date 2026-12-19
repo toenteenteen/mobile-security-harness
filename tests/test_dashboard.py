@@ -65,6 +65,127 @@ def inventory_for(config: ScopeConfig) -> dict:
 
 
 class DashboardTests(unittest.TestCase):
+    def test_api_and_client_panels_validate_evidence_without_exposing_secrets(self) -> None:
+        from base64 import b64encode
+        from dataclasses import replace
+        from hashlib import sha256
+        from types import SimpleNamespace
+
+        with tempfile.TemporaryDirectory() as tmp:
+            config = replace(config_for(Path(tmp)), allowed_hosts=("127.0.0.1",))
+            store = EvidenceStore(config.evidence_root)
+            artifact = SimpleNamespace(signature_verified=True, package_id=config.package_id,
+                                       sha256="a" * 64, signer_sha256="b" * 64)
+
+            api_run = str(uuid4())
+            response_body = b'{"private":"hidden-response"}'
+            exchange = {
+                "request": {"method": "GET", "path": "/v1/profile",
+                            "headers": {"Authorization": "Bearer hidden-token"},
+                            "body_base64": ""},
+                "response": {"status": 401, "headers": {},
+                             "body_base64": b64encode(response_body).decode("ascii"),
+                             "body_sha256": sha256(response_body).hexdigest(),
+                             "decoded_body_base64": None},
+                "error_code": None,
+            }
+            api_context = EvidenceContext(
+                api_run, "anonymous_denied", "anonymous_denied", "DECLARED_RESPONSE_ASSERTION",
+                "a" * 64, config.package_id, None, None, None, source_kind="BACKEND_API",
+                collector="urllib.request", collector_version="1", collection_scope="http_exchange",
+                control_event="HTTP_RESPONSE", log_tag="HTTP", capture_started=True,
+                capture_complete=True, workflow_complete=True, signed_apk_verified=True,
+                policy_sha256="c" * 64, policy_scope_id=config.scope_id,
+            )
+            api_evidence = store.capture_restricted_text(api_context, json.dumps(exchange))
+            api_summary = {
+                "schema_version": 1, "source_kind": "BACKEND_API", "run_id": api_run,
+                "scope_id": config.scope_id, "package_id": config.package_id,
+                "artifact_sha256": "a" * 64, "plan_sha256": "c" * 64,
+                "base_origin": "http://127.0.0.1:3000",
+                "counts": {"PASS": 0, "FAIL": 1, "INCONCLUSIVE": 0},
+                "cases": [{"case_id": "anonymous_denied", "method": "GET",
+                           "path": "/v1/profile", "expected_status": 401,
+                           "observed_status": 401, "status_assertion_met": True,
+                           "json_assertions": [{"pointer": "/private", "matched": False}],
+                           "response_decode_kind": None, "assertion_result": "FAIL",
+                           "error_code": None,
+                           "response_body_bytes": len(response_body),
+                           "restricted_evidence_id": api_evidence.evidence_id,
+                           "security_verdict": None}],
+                "gate_scope": "DECLARED_API_RESPONSE_ASSERTIONS_ONLY",
+                "security_verdict": None,
+            }
+            api_dir = config.evidence_root / "api-runs"
+            api_dir.mkdir()
+            api_file = api_dir / f"{api_run}.json"
+            api_file.write_text(json.dumps(api_summary), encoding="utf-8")
+
+            client_run, attempt = uuid4().hex, uuid4().hex
+            client_context = EvidenceContext(
+                client_run, attempt, "CLIENT-LOG-OBS", "present", "a" * 64,
+                config.package_id, config.device_serial, "operator_manual",
+                "after_observation_window", source_kind="TARGET_APP",
+                collector="adb.logcat.app_pid", collector_version="1",
+                collection_scope="app_pid_logcat", control_event="MANUAL_WINDOW",
+                log_tag="ALL_APP_PID", capture_started=True, capture_complete=True,
+                workflow_complete=True, identity_verified=True,
+                artifact_signer_sha256="b" * 64, signed_apk_verified=True,
+            )
+            client_evidence = store.capture_restricted_text(
+                client_context, "I Client: hidden-log-token" + chr(10))
+            client_summary = {
+                "source_kind": "LIVE_CLIENT_OBSERVATION", "scope_id": config.scope_id,
+                "observation_mode": "MANUAL_WINDOW", "manual_seconds": 5,
+                "run_id": client_run, "attempt_id": attempt,
+                "package_id": config.package_id, "device_serial": config.device_serial,
+                "artifact_sha256": "a" * 64, "workflow": None, "workflow_sha256": None,
+                "workflow_completed": None, "manual_window_completed": True,
+                "installed_identity_verified": True, "capture_complete": True,
+                "execution_state": "COMPLETED", "log_pattern_sha256": "d" * 64,
+                "log_match_count": 1, "expected_log_observation": "present",
+                "assertion_met": True, "restricted_evidence_id": client_evidence.evidence_id,
+                "security_verdict": None,
+            }
+            client_dir = config.evidence_root / "client-runs"
+            client_dir.mkdir()
+            (client_dir / f"{client_run}.json").write_text(json.dumps(client_summary), encoding="utf-8")
+
+            with patch("harness.dashboard.inspect_apk", return_value=artifact):
+                html = render_index(config).decode("utf-8")
+                self.assertIn("Backend API response checks", html)
+                self.assertIn("Client observations", html)
+                self.assertIn(api_evidence.evidence_id, html)
+                self.assertIn(client_evidence.evidence_id, html)
+                self.assertIn("0 pass / 1 fail / 0 inconclusive", html)
+                self.assertIn("0 / 1", html)
+                self.assertNotIn("hidden-token", html)
+                self.assertNotIn("hidden-response", html)
+                self.assertNotIn(sha256(response_body).hexdigest(), html)
+                self.assertNotIn("hidden-log-token", html)
+                self.assertNotIn("Authorization", html)
+
+                api_summary["scope_id"] = "another-scope"
+                api_file.write_text(json.dumps(api_summary), encoding="utf-8")
+                scoped = render_index(config).decode("utf-8")
+                self.assertNotIn(api_evidence.evidence_id, scoped)
+                self.assertIn(client_evidence.evidence_id, scoped)
+                api_summary["scope_id"] = config.scope_id
+                api_file.write_text(json.dumps(api_summary), encoding="utf-8")
+
+                client_raw = config.evidence_root / "restricted" / f"{client_evidence.evidence_id}.txt"
+                client_raw.write_text("changed log", encoding="utf-8")
+                changed = render_index(config).decode("utf-8")
+                self.assertNotIn(client_evidence.evidence_id, changed)
+                self.assertIn(api_evidence.evidence_id, changed)
+
+            wrong = SimpleNamespace(signature_verified=True, package_id=config.package_id,
+                                    sha256="e" * 64, signer_sha256="b" * 64)
+            with patch("harness.dashboard.inspect_apk", return_value=wrong):
+                rejected = render_index(config).decode("utf-8")
+                self.assertNotIn(api_evidence.evidence_id, rejected)
+                self.assertNotIn(client_evidence.evidence_id, rejected)
+
     def test_external_tool_metadata_is_separate_from_gate_and_raw_content(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             config = config_for(Path(tmp))

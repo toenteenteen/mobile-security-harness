@@ -92,12 +92,13 @@ class MCPServer:
 
 def serve_stdio(config_path: str | Path | None = None, *, stdin: BinaryIO | None = None,
                 stdout: BinaryIO | None = None, mobsf_connection: Any = None,
-                appium_url: str = "http://127.0.0.1:4723") -> None:
+                appium_url: str = "http://127.0.0.1:4723",
+                api_plan_path: str | Path | None = None) -> None:
     """Serve newline-delimited UTF-8 JSON-RPC without logging to stdout."""
     input_stream = stdin or sys.stdin.buffer
     output_stream = stdout or sys.stdout.buffer
     server = MCPServer(HarnessTools(config_path, mobsf_connection=mobsf_connection,
-                                    appium_url=appium_url))
+                                    appium_url=appium_url, api_plan_path=api_plan_path))
     while True:
         line = input_stream.readline(MAX_MESSAGE_BYTES + 1)
         if not line:
@@ -125,18 +126,22 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--allow-mobsf-upload", action="store_true")
     parser.add_argument("--allow-private-http", action="store_true")
     parser.add_argument("--appium-url", default="http://127.0.0.1:4723")
+    parser.add_argument("--api-plan", type=Path, help="Operator-authored API plan bound at server startup")
     args = parser.parse_args(argv)
     if bool(args.mobsf_url) != bool(args.mobsf_key_env):
         parser.error("--mobsf-url and --mobsf-key-env must be supplied together")
     if args.allow_mobsf_upload and (not args.config or not args.mobsf_url):
         parser.error("MobSF upload requires --config, --mobsf-url and --mobsf-key-env")
+    if args.api_plan and not args.config:
+        parser.error("--api-plan requires --config")
     connection = None
     if args.mobsf_url:
         from .mobsf_adapter import MobSFConnection
         connection = MobSFConnection(args.mobsf_url, args.mobsf_key_env,
                                      allow_upload=args.allow_mobsf_upload,
                                      allow_private_http=args.allow_private_http)
-    serve_stdio(args.config, mobsf_connection=connection, appium_url=args.appium_url)
+    serve_stdio(args.config, mobsf_connection=connection, appium_url=args.appium_url,
+                api_plan_path=args.api_plan)
     return 0
 
 

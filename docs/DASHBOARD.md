@@ -32,6 +32,30 @@ shows raw MobSF reports, UI source, screenshots, or Frida output. These
 records are local metadata, not independently revalidated assessment attempts;
 they cannot change a run gate. See [external tools](TOOLS.md).
 
+The root page shows up to 20 recent **Client observations** from
+`evidence_root/client-runs/`. It accepts a summary only when the selected
+signed APK, scope, device, and restricted log evidence context match. It checks
+the raw log file's managed hash without displaying log lines. The visible
+match count and assertion flag are stored observations; the original pattern
+is represented only by its hash, so the dashboard cannot rerun that search.
+Invalid or out-of-scope records are excluded. A completed observation is not
+an automatic security verdict.
+
+The root page also shows up to 20 recent **Backend API response checks** from
+`evidence_root/api-runs/`. It accepts a summary only when the selected signed
+APK's package and SHA-256 match, the stored scope and API origin remain in
+scope, and each case's restricted exchange and evidence context validate. It
+rechecks HTTP status, response body digest and length, and result/count
+consistency. Expand a run to see case IDs, PASS/FAIL/INCONCLUSIVE response
+assertions, expected and observed HTTP statuses, the number of recorded JSON
+pointer matches, and restricted evidence IDs. JSON match flags cannot be
+independently reevaluated from this summary because expected JSON values are
+in the operator's private plan. Neither section displays request/response
+headers, bodies, decoded content, credentials, tokens, or raw logs. These
+observations are separate from the mobile run gate and have no automatic
+security verdict. See [API checks](API_CHECKS.md) for plan and evidence
+handling.
+
 The run detail uses a checklist-style test ledger: ID, test case, how to test,
 harness status, result, and PoC/evidence context. Its rows come from the frozen
 run plan and revalidated attempts. It does not fill in the operator's private

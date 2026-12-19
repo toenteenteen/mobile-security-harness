@@ -384,6 +384,8 @@ def collect_inventory(config: ScopeConfig, include_device: bool = True) -> dict:
     if manifest["artifact_sha256"] != artifact.sha256:
         raise WorkbenchError("Selected APK changed during manifest inspection")
     xmltree = manifest.pop("manifest_dump")
+    manifest.pop("network_security_config_dump", None)
+    nsc = manifest.get("network_security_config", {"status": "UNAVAILABLE"})
     components, truncation = _manifest_components(xmltree, config.package_id, config.allowed_hosts)
     device = (_device_inventory(config, artifact,
                                 {item["name"] for item in components["permissions"]}) if include_device else
@@ -397,6 +399,16 @@ def collect_inventory(config: ScopeConfig, include_device: bool = True) -> dict:
     obfuscation = _obfuscation(str(config.artifact_path))
     if sha256_file(config.artifact_path) != artifact.sha256:
         raise WorkbenchError("Selected APK changed during inventory collection")
+    candidates = _candidates(components, manifest["checks"])
+    for item in nsc.get("review_candidates", [])[:20]:
+        if item.get("kind") in {"CLEARTEXT_PERMITTED", "USER_CA_TRUST"}:
+            candidates.append({
+                "id": "NSC_" + item["kind"],
+                "title": item["kind"].replace("_", " ").title(),
+                "reason": "Review effective networking, target API level, and approved build policy",
+                "scope": item.get("scope"), "status": "REVIEW_REQUIRED",
+                "source": "COMPILED_NETWORK_SECURITY_CONFIG",
+            })
     return {
         "schema_version": 1, "collected_at_utc": _now(), "scope_id": config.scope_id,
         "package_id": config.package_id,
@@ -415,9 +427,10 @@ def collect_inventory(config: ScopeConfig, include_device: bool = True) -> dict:
             for item in manifest["checks"]
         },
         "network_security_config_declared": manifest["network_security_config_declared"],
+        "network_security_config": nsc,
         "device": device,
         "obfuscation": obfuscation,
-        "candidates": _candidates(components, manifest["checks"]),
+        "candidates": candidates[:50],
         "security_verdict": None,
     }
 

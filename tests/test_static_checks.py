@@ -5,8 +5,8 @@ from pathlib import Path
 import unittest
 
 from harness.static_checks import (
-    StaticCheckError, evaluate_manifest_attributes, inspect_manifest_flags,
-    parse_application_attributes,
+    StaticCheckError, _network_config_resource_path, evaluate_manifest_attributes,
+    inspect_manifest_flags, parse_application_attributes, parse_network_security_config,
 )
 
 
@@ -71,6 +71,62 @@ class StaticChecksTests(unittest.TestCase):
             evaluate_manifest_attributes({}, {"debuggable": 0}, target_sdk="35")
         with self.assertRaisesRegex(StaticCheckError, "Expectations"):
             evaluate_manifest_attributes({}, [], target_sdk="35")
+
+    def test_compiled_network_config_lists_review_candidates_without_security_verdict(self):
+        compiled = (
+            "E: network-security-config (line=2)\n"
+            "    E: base-config (line=3)\n"
+            "      A: cleartextTrafficPermitted=true\n"
+            "        E: trust-anchors (line=4)\n"
+            "            E: certificates (line=5)\n"
+            '              A: src="user" (Raw: "user")\n'
+            "    E: debug-overrides (line=7)\n"
+            "      E: trust-anchors (line=8)\n"
+            "        E: certificates (line=9)\n"
+            '          A: src="user" (Raw: "user")\n'
+        )
+        result = parse_network_security_config(compiled)
+        self.assertEqual(result["cleartext_declarations"], [{"scope": "base-config", "value": True}])
+        self.assertEqual(result["user_trust_anchor_declarations"],
+                         [{"scope": "base-config"}, {"scope": "debug-overrides"}])
+        self.assertEqual(result["review_candidates"], [
+            {"kind": "CLEARTEXT_PERMITTED", "scope": "base-config"},
+            {"kind": "USER_CA_TRUST", "scope": "base-config"},
+        ])
+        self.assertIsNone(result["security_verdict"])
+
+    def test_network_config_false_and_debug_only_user_ca_are_not_candidates(self):
+        compiled = (
+            "E: network-security-config\n"
+            "  E: base-config\n"
+            "    A: cleartextTrafficPermitted=false\n"
+            "  E: debug-overrides\n"
+            "    E: trust-anchors\n"
+            "      E: certificates\n"
+            '        A: src="user" (Raw: "user")\n'
+        )
+        result = parse_network_security_config(compiled)
+        self.assertEqual(result["review_candidates"], [])
+
+    def test_network_config_resource_must_resolve_to_one_xml_file(self):
+        resource_dump = (
+            "resource 0x7f130000 xml/security\n"
+            "  () (file) res/xml/security.xml type=XML\n"
+            "resource 0x7f130001 string/other\n"
+            "  () (file) res/xml/other.xml type=XML\n"
+        )
+        self.assertEqual(_network_config_resource_path(resource_dump, "0x7f130000"),
+                         "res/xml/security.xml")
+        with self.assertRaisesRegex(StaticCheckError, "no unique XML"):
+            _network_config_resource_path(resource_dump.replace(
+                "resource 0x7f130001 string/other", "resource 0x7f130000 xml/other"
+            ), "0x7f130000")
+        with self.assertRaisesRegex(StaticCheckError, "not a Network"):
+            parse_network_security_config("E: wrong-root\n")
+        with self.assertRaisesRegex(StaticCheckError, "not a boolean"):
+            parse_network_security_config(
+                "E: network-security-config\n  E: base-config\n    A: cleartextTrafficPermitted=@0x7f000000\n"
+            )
 
     @unittest.skipUnless(LAB_APK.is_file() and os.environ.get("ANDROID_SDK_ROOT"),
                          "Built signed lab APK and Android SDK are required")

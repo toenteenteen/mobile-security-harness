@@ -76,6 +76,7 @@ TOOL_DEFINITIONS: tuple[dict[str, Any], ...] = (
     {"name": "mobsf_scan", "description": "Upload the selected scoped APK only to the private MobSF origin explicitly enabled at server startup; scanner candidates have no verdict.", "inputSchema": _schema({})},
     {"name": "frida_observe", "description": "Observe a registered synthetic Android lab workflow with Frida; no security verdict.", "inputSchema": _schema({"workflow": {"type": "string", "enum": ["secure_log_control", "insecure_log_case"]}, "seconds": {"type": "integer", "minimum": 5, "maximum": 30}}, ("workflow",))},
     {"name": "appium_observe", "description": "Observe the registered secure synthetic Android lab UI workflow through a startup-bound loopback Appium server; no security verdict.", "inputSchema": _schema({})},
+    {"name": "api_run", "description": "Run the operator-authored, startup-bound API response plan against the scope-allowed origin. Restricted exchanges stay local; assertion mismatches need review.", "inputSchema": _schema({})},
 )
 _TOOL_NAMES = frozenset(tool["name"] for tool in TOOL_DEFINITIONS)
 
@@ -101,10 +102,21 @@ class HarnessTools:
 
     def __init__(self, config_path: str | Path | None = None, *,
                  mobsf_connection: Any = None,
-                 appium_url: str = "http://127.0.0.1:4723"):
+                 appium_url: str = "http://127.0.0.1:4723",
+                 api_plan_path: str | Path | None = None):
         self.config_path = Path(config_path).resolve() if config_path else None
         self.mobsf_connection = mobsf_connection
         self.appium_url = appium_url
+        self.api_plan_path = Path(api_plan_path).resolve() if api_plan_path else None
+        self._api_run_called = False
+        self._api_scope: ScopeConfig | None = None
+        self._api_plan_sha256: str | None = None
+        if self.api_plan_path is not None:
+            if self.config_path is None:
+                raise AgentError("API plan requires a startup-bound scope config")
+            from .api_checks import load_api_plan
+            self._api_scope = load_config(self.config_path, require_artifact=False)
+            _, self._api_plan_sha256 = load_api_plan(self._api_scope, self.api_plan_path)
 
     def list_tools(self) -> list[dict[str, Any]]:
         return [dict(tool) for tool in TOOL_DEFINITIONS]
@@ -139,10 +151,22 @@ class HarnessTools:
                 "appium_observe": "synthetic_lab_only; loopback server checked on call",
                 "frida_observe": "synthetic_lab_only; live hook not yet validated",
                 "tool_observations": "stored metadata only; no automatic security verdict",
+                "api_run": "startup_bound_plan" if self.api_plan_path else "disabled; supply --api-plan at MCP startup",
             },
             "unsupported": ["iOS adapter", "vision/OCR", "unrestricted model-generated tests"],
             "security_verdict": None,
         }
+
+    def _tool_api_run(self, arguments: Any) -> dict:
+        _args(arguments)
+        if self.api_plan_path is None:
+            raise AgentError("API plan is disabled; bind --api-plan at MCP startup")
+        if self._api_run_called:
+            raise AgentError("API plan already ran in this MCP session; restart to run it again")
+        self._api_run_called = True
+        from .api_checks import run_api_plan
+        return run_api_plan(self._api_scope, self.api_plan_path,
+                            expected_plan_sha256=self._api_plan_sha256)
 
     def _tool_scope_validate(self, arguments: Any) -> dict:
         _args(arguments)
