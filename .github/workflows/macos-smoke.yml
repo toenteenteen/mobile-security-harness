@@ -120,7 +120,11 @@ jobs:
           with socket.socket() as probe:
               probe.bind(('127.0.0.1', 0))
               port = probe.getsockname()[1]
-          command = [sys.executable, '-B', '-m', 'harness', 'dashboard',
+          probe_boot = ('import faulthandler, sys; '
+                        'faulthandler.dump_traceback_later(15); '
+                        'from harness.__main__ import main; '
+                        'sys.exit(main(sys.argv[1:]))')
+          command = [sys.executable, '-B', '-c', probe_boot, 'dashboard',
                      '--config', str(Path(os.environ['RUNNER_TEMP']) / 'codex-scope.json'),
                      '--port', str(port)]
           server = subprocess.Popen(command, stdout=subprocess.DEVNULL,
