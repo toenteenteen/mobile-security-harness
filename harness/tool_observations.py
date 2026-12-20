@@ -12,9 +12,11 @@ from typing import Any
 from uuid import uuid4
 
 from .config import ScopeConfig
+from .evidence import redact_text
 
 
-KINDS = {"mobsf": "IMPORT", "appium": "UI_OBSERVATION",
+KINDS = {"mobsf": "IMPORT", "msrf": "IMPORT",
+         "mobix": "TRAFFIC_CANDIDATE_IMPORT", "appium": "UI_OBSERVATION",
          "frida": "INSTRUMENTATION_OBSERVATION"}
 _HEX = re.compile(r"[0-9a-f]{64}\Z")
 _ID = re.compile(r"(?:[0-9a-f]{32}|[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})\Z")
@@ -86,6 +88,34 @@ def save_frida_observation(config: ScopeConfig, observation: Any) -> Path:
     return destination
 
 
+def _candidate_previews(config: ScopeConfig, tool: str, data: dict[str, Any]) -> tuple[list[dict[str, str]], bool]:
+    if tool not in {"msrf", "mobix"}:
+        return [], False
+    candidates = data.get("candidates", [])
+    if not isinstance(candidates, list) or len(candidates) > 300:
+        raise ValueError("invalid candidate list")
+    preview: list[dict[str, str]] = []
+    for item in candidates[:30]:
+        if not isinstance(item, dict):
+            raise ValueError("invalid candidate")
+        if tool == "msrf":
+            rule, severity, title, section = (item.get(key) for key in ("id", "severity", "title", "section"))
+            if any(not isinstance(value, str) or len(value) > maximum or "\n" in value or "\r" in value
+                   for value, maximum in ((rule, 100), (severity, 24), (title, 180), (section, 100))):
+                raise ValueError("invalid MSRF candidate")
+            preview.append({"kind": severity, "label": redact_text(f"{rule}: {title}")[:220],
+                            "location": redact_text(section)})
+        else:
+            kind, host, path = (item.get(key) for key in ("type", "host", "path"))
+            if (not isinstance(kind, str) or len(kind) > 80 or not isinstance(host, str)
+                    or host.lower() not in config.allowed_hosts or not isinstance(path, str)
+                    or len(path) > 256 or not path.startswith("/") or "?" in path or "#" in path
+                    or any(c in value for value in (kind, host, path) for c in "\r\n")):
+                raise ValueError("invalid Mobix candidate")
+            preview.append({"kind": kind, "label": redact_text(path), "location": host.lower()})
+    return preview, bool(data.get("candidates_truncated", False) or len(candidates) > 30)
+
+
 def list_tool_observations(config: ScopeConfig, *, limit: int = 20) -> dict[str, Any]:
     """Show known metadata from the selected scope, never scanner or UI content."""
     if type(limit) is not int or not 1 <= limit <= 50:
@@ -123,13 +153,15 @@ def list_tool_observations(config: ScopeConfig, *, limit: int = 20) -> dict[str,
                 status = data.get("status") if tool != "mobsf" else "IMPORTED"
                 if status not in {"IMPORTED", "OBSERVED", "INCONCLUSIVE"}:
                     raise ValueError("invalid status")
-                count = data.get("candidate_count", 0) if tool == "mobsf" else 0
+                count = data.get("candidate_count", 0) if tool in {"mobsf", "msrf", "mobix"} else 0
                 if type(count) is not int or not 0 <= count <= 5000:
                     raise ValueError("invalid candidate count")
+                preview, preview_truncated = _candidate_previews(config, tool, data)
                 entries.append((path.stat().st_mtime, {
                     "tool": tool, "validation_kind": kind, "status": status,
                     "artifact_sha256": data["artifact_sha256"],
                     "captured_at": timestamp, "candidate_count": count,
+                    "candidate_preview": preview, "candidate_preview_truncated": preview_truncated,
                     "record_sha256": hashlib.sha256(raw).hexdigest(),
                     "security_verdict": None,
                 }))

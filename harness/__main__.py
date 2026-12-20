@@ -83,6 +83,15 @@ def _parser() -> argparse.ArgumentParser:
     tools_appium = tools_sub.add_parser("appium", help="Observe a registered synthetic lab UI workflow with Appium")
     tools_appium.add_argument("--config", required=True, type=Path)
     tools_appium.add_argument("--url", default="http://127.0.0.1:4723", help="Local loopback Appium origin")
+    tools_msrf = tools_sub.add_parser("msrf", help="Run the selected APK through an external pinned MSRF installation")
+    tools_msrf.add_argument("--config", required=True, type=Path)
+    tools_msrf.add_argument("--executable", required=True, type=Path, help="Absolute path to the isolated MSRF CLI")
+    tools_mobix = tools_sub.add_parser("mobix", help="Analyze a confined traffic flow with pinned Mobix offline")
+    tools_mobix.add_argument("--config", required=True, type=Path)
+    tools_mobix.add_argument("--flow", required=True, type=Path, help="Private mitmproxy flow file")
+    tools_mobix.add_argument("--input-root", required=True, type=Path, help="Allowed private flow directory")
+    tools_mobix.add_argument("--mobix-root", required=True, type=Path, help="Pinned external Mobix checkout")
+    tools_mobix.add_argument("--python", type=Path, help="Optional absolute path to isolated Python")
 
     catalog = commands.add_parser("catalog", help="Import pinned official standards snapshot")
     catalog_sub = catalog.add_subparsers(dest="catalog_command", required=True)
@@ -197,6 +206,11 @@ def _parser() -> argparse.ArgumentParser:
     mcp_serve.add_argument("--allow-private-http", action="store_true", help="Allow HTTP to a non-loopback private IP")
     mcp_serve.add_argument("--appium-url", default="http://127.0.0.1:4723", help="Startup-bound loopback Appium origin")
     mcp_serve.add_argument("--api-plan", type=Path, help="Operator-authored API plan bound at server startup")
+    mcp_serve.add_argument("--msrf-executable", type=Path, help="Startup-bound isolated MSRF CLI")
+    mcp_serve.add_argument("--mobix-root", type=Path, help="Startup-bound pinned Mobix checkout")
+    mcp_serve.add_argument("--mobix-flow", type=Path, help="Startup-bound private traffic flow")
+    mcp_serve.add_argument("--mobix-input-root", type=Path, help="Allowed private traffic-flow directory")
+    mcp_serve.add_argument("--mobix-python", type=Path, help="Optional isolated Python for Mobix")
 
     dashboard = commands.add_parser("dashboard", help="Serve the local scoped assessment workbench")
     dashboard.add_argument("--config", required=True, type=Path)
@@ -357,6 +371,10 @@ def main(argv: list[str] | None = None) -> int:
                     "integrations": {
                         "mobsf": {"mode": "SCOPED_PRIVATE_APK_SCAN", "service_checked": False,
                                   "command": "tools mobsf", "result_kind": "IMPORT"},
+                        "msrf": {"mode": "PINNED_EXTERNAL_APK_SCAN", "command": "tools msrf",
+                                 "dependency_checked": False, "result_kind": "IMPORT"},
+                        "mobix": {"mode": "PINNED_OFFLINE_TRAFFIC_ANALYSIS", "command": "tools mobix",
+                                  "dependency_checked": False, "result_kind": "TRAFFIC_CANDIDATE_IMPORT"},
                         "frida": {"mode": "SYNTHETIC_LAB_OBSERVATION",
                                   "cli_detected": diagnosis["tools"]["frida"]["available"],
                                   "live_hook_validated": False, "command": "tools frida",
@@ -381,6 +399,19 @@ def main(argv: list[str] | None = None) -> int:
                     allow_private_http=args.allow_private_http,
                 )
                 _emit(scan_scoped_apk(load_config(args.config), connection).to_dict())
+                return 0
+            if args.tools_command == "msrf":
+                from .config import load_config
+                from .msrf_adapter import run_scoped_msrf_scan
+                _emit(run_scoped_msrf_scan(load_config(args.config), args.executable).to_dict())
+                return 0
+            if args.tools_command == "mobix":
+                from .config import load_config
+                from .mobix_adapter import analyze_mobix_capture
+                _emit(analyze_mobix_capture(
+                    load_config(args.config), flow_path=args.flow,
+                    input_root=args.input_root, mobix_root=args.mobix_root,
+                    python_executable=args.python))
                 return 0
             if args.tools_command == "frida":
                 from .config import load_config
@@ -558,6 +589,13 @@ def main(argv: list[str] | None = None) -> int:
                 raise ValueError("--mobsf-url and --mobsf-key-env must be supplied together")
             if args.allow_mobsf_upload and (not args.config or not args.mobsf_url):
                 raise ValueError("MobSF upload requires --config, --mobsf-url and --mobsf-key-env")
+            if args.msrf_executable and not args.config:
+                raise ValueError("--msrf-executable requires --config")
+            mobix_values = (args.mobix_root, args.mobix_flow, args.mobix_input_root)
+            if any(mobix_values) and (not all(mobix_values) or not args.config):
+                raise ValueError("Mobix import requires --config, --mobix-root, --mobix-flow and --mobix-input-root")
+            if args.mobix_python and not all(mobix_values):
+                raise ValueError("--mobix-python requires the Mobix import options")
             connection = None
             if args.mobsf_url:
                 from .mobsf_adapter import MobSFConnection
@@ -565,7 +603,9 @@ def main(argv: list[str] | None = None) -> int:
                                              allow_upload=args.allow_mobsf_upload,
                                              allow_private_http=args.allow_private_http)
             serve_stdio(args.config, mobsf_connection=connection, appium_url=args.appium_url,
-                        api_plan_path=args.api_plan)
+                        api_plan_path=args.api_plan, msrf_executable=args.msrf_executable,
+                        mobix_root=args.mobix_root, mobix_flow=args.mobix_flow,
+                        mobix_input_root=args.mobix_input_root, mobix_python=args.mobix_python)
             return 0
         if args.command == "dashboard":
             from .config import load_config

@@ -1,6 +1,18 @@
 # Validation record
 
-Validation dates: 2026-12-05 and 2026-12-06, Asia/Bangkok. Commands below ran in `F:\Agents\mobile-security-harness` unless stated otherwise.
+Historical validation dates: 2026-12-05 and 2026-12-06, Asia/Bangkok; later updates are dated in their headings. Commands below ran in `F:\Agents\mobile-security-harness` unless stated otherwise.
+
+## Later upstream lab check (19 December 2026)
+
+The private MobSF v4.6.9 service scanned a signed DVBA lab APK and imported
+81 scanner candidates with a null security verdict. A pinned MSRF 0.3.10
+installation with MobSF 4.7.1 passed SAST preflight and the scoped adapter
+scanned the same signed APK on Windows. It imported 18 appsec candidates
+(6 high, 10 warning, 2 info), retained a private 688,701-byte report, and
+showed one valid observation and 18 candidates in the dashboard. These
+counts cover different report sections and are not a detection comparison.
+See the [upstream base guide](UPSTREAM_BASE.md). No local Mac execution of
+these upstream engines has been observed.
 
 ## Fixture checks
 
@@ -50,7 +62,7 @@ The later checkpoint run `8448e001-c7dd-4d95-8ec8-619db3d22ccd` selected secure 
 
 ## MobSF adapter
 
-`mobsf inspect` imports a confined local Android JSON report as scanner candidates. `mobsf scan` has an explicitly enabled private-origin REST client using the reviewed MobSF v4.6.9 upload → scan → report contract. Eleven focused tests passed for malformed/empty sections, APK association, path and size limits, private-endpoint policy, and a synthetic loopback fake server. A local CLI import of a synthetic report with relative paths succeeded; private upload was denied without `--allow-upload`. **No real MobSF service or authorized target APK was scanned.** Imported results have `validation_kind: IMPORT`, `verdict: null`, and no managed coverage unit. See [MobSF adapter details](MOBSF.md).
+`mobsf inspect` imports a confined local Android JSON report as scanner candidates. `mobsf scan` has an explicitly enabled private-origin REST client using the reviewed MobSF v4.6.9 upload → scan → report contract. Eleven focused tests passed for malformed/empty sections, APK association, path and size limits, private-endpoint policy, and a synthetic loopback fake server. A local CLI import of a synthetic report with relative paths succeeded; private upload was denied without `--allow-upload`. **At this 6 December checkpoint, no real MobSF service or authorized target APK was scanned.** The later DVBA lab service scan is recorded above. Imported results have `validation_kind: IMPORT`, `verdict: null`, and no managed coverage unit. See [MobSF adapter details](MOBSF.md).
 
 ## Frida synthetic observer
 

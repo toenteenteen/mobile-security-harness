@@ -89,7 +89,7 @@ class AgentTests(unittest.TestCase):
             tools.call("ui_action", {"selector": {"text": "OK"}, "unexpected": "x"})
         with self.assertRaisesRegex(AgentError, "limit"):
             tools.call("catalog_query", {"limit": True})
-        self.assertEqual(len(tools.list_tools()), 17)
+        self.assertEqual(len(tools.list_tools()), 19)
         with self.assertRaisesRegex(AgentError, "unknown"):
             tools.call("audit_inventory", {"package": "com.outside.example"})
         with self.assertRaisesRegex(AgentError, "kind"):

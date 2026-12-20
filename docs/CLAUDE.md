@@ -77,6 +77,25 @@ MobSF disabled when that exposure is unacceptable. If Appium uses another
 loopback port, append `--appium-url http://127.0.0.1:PORT` to the server
 command; the default is `http://127.0.0.1:4723`.
 
+## Enable the pinned MSRF and Mobix engines
+
+Install the reviewed upstream commits with `bash integrations/upstream/install-macos.sh`
+and read the [upstream base guide](UPSTREAM_BASE.md). To let Claude run the
+selected signed APK through MSRF, add `--msrf-executable` with the absolute
+path printed by the helper to the harness MCP server command at registration.
+To import an approved saved mitmproxy flow through Mobix, also bind
+`--mobix-root`, `--mobix-flow`, `--mobix-input-root`, and optionally
+`--mobix-python` at startup. The Mobix flow and input root must be private
+paths outside Git, and the scope must list exact allowed hosts.
+
+The resulting `msrf_scan` and `mobix_import` tools accept no artifact, flow,
+host, or executable argument from Claude. MSRF scans only the selected signed
+APK; Mobix processes only an exact-host subset of the startup-bound saved
+flow. Both return candidate observations with a null security verdict.
+Mobix live capture and MuMu automation are not exposed through this MCP
+server. Do not register the upstream MCP servers directly for this scope;
+their broader actions bypass the harness checks.
+
 ## Claude Desktop on macOS
 
 The [MCP local-server guide](https://modelcontextprotocol.io/docs/2026-07-28/develop/connect-local-servers)
@@ -120,11 +139,11 @@ the local process and deliberately added the same startup opt-in flags.
 
 ## What Claude can do
 
-The scoped MCP registry exposes 17 typed tools: capability and scope checks,
+The scoped MCP registry exposes 19 typed tools: capability and scope checks,
 catalog queries, signed APK and ADB inventory, bounded component and lab UI
 actions, workflow replay, registered synthetic tests, evidence metadata, run
-comparison, `tool_observations`, `mobsf_scan`, `frida_observe`, and
-`appium_observe`, and `api_run`. `audit_inventory` returns observed manifest,
+comparison, `tool_observations`, `mobsf_scan`, `msrf_scan`, `mobix_import`,
+`frida_observe`, `appium_observe`, and `api_run`. `audit_inventory` returns observed manifest,
 Network Security Config, and device facts;
 `component_action` launches only a declared exported activity or an approved
 deep link on the verified selected device, without issuing a security verdict.
@@ -138,7 +157,7 @@ emulator, and a recorded scope. The registered live suite does not install an
 APK automatically. See [agent and MCP details](AGENT_MCP.md) for the exact
 tool contracts.
 
-The same MobSF, Appium, and Frida integrations are also available through the
+The same MobSF, MSRF, Mobix, Appium, and Frida integrations are also available through the
 `tools` CLI with their own scope and validation rules. A scanner candidate,
 UI observation, or hook event has a null security verdict until a registered
 assessment confirms it. Keep a private MobSF API key in an environment
@@ -161,6 +180,7 @@ It is not a remote connector for claude.ai or a mobile Claude session.
 On the Windows development host, Claude Code 2.1.201 reported this harness as
 `Connected` using an isolated temporary Claude configuration and the
 scope-bound stdio command. Four MCP protocol tests passed, covering
-initialization, the 17-tool listing, a typed call, and subprocess transport.
-No Claude Desktop connection, Mac Claude runtime, live MobSF service, or
-target-app test has been observed.
+initialization, the 19-tool listing, a typed call, and subprocess transport.
+No Claude Desktop connection, Mac Claude runtime, or upstream action through
+Claude has been observed. Private MobSF and MSRF lab scans were exercised
+separately.

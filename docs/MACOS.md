@@ -105,6 +105,27 @@ Code/Desktop guide](CLAUDE.md) registers the same scope-bound harness over
 local MCP stdio. These optional integrations are not required for the core
 ADB lab and do not turn scanner or UI observations into PASS/FAIL verdicts.
 
+## Add the pinned upstream engines
+
+After the core lab works, install MSRF and Mobix from the reviewed commits with
+the [upstream Mac helper](../integrations/upstream/install-macos.sh):
+
+~~~bash
+bash integrations/upstream/install-macos.sh
+~~~
+
+This separate step requires Python 3.12, working JDK 17 java, and jadx on PATH
+for MSRF. Install the [jadx CLI bundle](https://github.com/skylot/jadx/releases)
+before running the helper. It clones upstream source
+outside Git, installs MSRF's MobSF and proxy dependency groups into its own
+virtual environment, and checks SAST preflight. A failed preflight exits
+nonzero; inspect its printed status before scanning. The helper does not run
+Mobix's host installer or start traffic capture. Follow the
+[upstream base guide](UPSTREAM_BASE.md) for the scoped MSRF APK command and
+Mobix offline flow command. Both engines return candidate observations, not
+automatic security verdicts. Their Mac installation and live device paths have
+not yet been validated in this project.
+
 Each full lab suite deliberately contains a secure negative control, an
 insecure synthetic case, and a blocked case. **Exit code 2 is expected** from
 the report gate; inspect the printed run ID and JSON/HTML/JUnit report paths

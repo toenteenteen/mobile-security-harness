@@ -42,9 +42,9 @@ python -B -m harness mcp serve
 python -B -m harness mcp serve --config configs/lab.example.json
 ```
 
-The server exposes 17 typed tools: `capabilities`, `scope_validate`, `catalog_query`, `artifact_inventory`, `audit_inventory`, `component_action`, `ui_observe`, `ui_action`, `workflow_replay`, `run_registered_tests`, `evidence_summary`, `compare_runs`, `tool_observations`, `mobsf_scan`, `frida_observe`, `appium_observe`, and `api_run`. Scope is bound at server startup. Tool arguments cannot choose a new config, package, device, host file, or shell command. `audit_inventory` reads compiled manifest and Network Security Config declarations and verifies the selected installed APK when the device is available. `component_action` accepts only a declared exported activity or a concrete deep link matching a declared filter and approved host; the installed APK must match the scoped signed artifact byte for byte. Neither action produces a security verdict. The registered live suite is limited to the synthetic lab app and never installs automatically through MCP. Evidence and external-tool summaries return metadata, not raw restricted evidence. `mobsf_scan` requires a private origin, API-key variable name, and `--allow-mobsf-upload` at server startup; its call accepts no URL or file argument. Appium and Frida actions are synthetic-lab observations with null security verdicts. `api_run` requires `--api-plan` at server startup, accepts no URL or token argument, runs once per MCP session, and returns only assertion metadata; restricted exchanges stay local.
+The server exposes 19 typed tools: `capabilities`, `scope_validate`, `catalog_query`, `artifact_inventory`, `audit_inventory`, `component_action`, `ui_observe`, `ui_action`, `workflow_replay`, `run_registered_tests`, `evidence_summary`, `compare_runs`, `tool_observations`, `mobsf_scan`, `msrf_scan`, `mobix_import`, `frida_observe`, `appium_observe`, and `api_run`. Scope is bound at server startup. Tool arguments cannot choose a new config, package, device, host file, or shell command. `audit_inventory` reads compiled manifest and Network Security Config declarations and verifies the selected installed APK when the device is available. `component_action` accepts only a declared exported activity or a concrete deep link matching a declared filter and approved host; the installed APK must match the scoped signed artifact byte for byte. Neither action produces a security verdict. The registered live suite is limited to the synthetic lab app and never installs automatically through MCP. Evidence and external-tool summaries return metadata, not raw restricted evidence. `mobsf_scan` requires a private origin, API-key variable name, and `--allow-mobsf-upload` at server startup; its call accepts no URL or file argument. Appium and Frida actions are synthetic-lab observations with null security verdicts. `api_run` requires `--api-plan` at server startup, accepts no URL or token argument, runs once per MCP session, and returns only assertion metadata; restricted exchanges stay local.
 
-The stdio adapter implements the [MCP 2025-11-25 initialize and tools protocol](https://modelcontextprotocol.io/specification/2025-11-25/basic/lifecycle) over [newline-delimited UTF-8 JSON-RPC](https://modelcontextprotocol.io/specification/2025-11-25/basic/transports). It returns a method-not-found response to a modern `server/discover` probe so a client that supports the legacy handshake can fall back. Independent validation used the installed official Python MCP SDK 1.28.0 as a client for the original 10-tool registry; the current 17-tool registry passes local protocol tests. The isolated Claude Code connection test predates the latest tools. The current Codex CLI reports `codex-cli 0.169.0`; its `codex mcp add --help` accepts `codex mcp add <NAME> -- <COMMAND>...`.
+The stdio adapter implements the [MCP 2025-11-25 initialize and tools protocol](https://modelcontextprotocol.io/specification/2025-11-25/basic/lifecycle) over [newline-delimited UTF-8 JSON-RPC](https://modelcontextprotocol.io/specification/2025-11-25/basic/transports). It returns a method-not-found response to a modern `server/discover` probe so a client that supports the legacy handshake can fall back. Independent validation used the installed official Python MCP SDK 1.28.0 as a client for the original 10-tool registry; the current 19-tool registry passes local protocol tests. The isolated Claude Code connection test predates the latest tools. The current Codex CLI reports `codex-cli 0.169.0`; its `codex mcp add --help` accepts `codex mcp add <NAME> -- <COMMAND>...`.
 
 To register a local server with Codex after the project environment is prepared, run a command like:
 
@@ -56,6 +56,20 @@ codex mcp list
 This registration changes the user's Codex configuration, so it is an operator setup step. An equivalent project-scoped `.codex/config.toml` entry uses `[mcp_servers.mobile_harness]` with `command`, `args`, and `cwd` per the [Codex MCP configuration reference](https://learn.chatgpt.com/docs/extend/mcp?surface=cli). The example scope must first be completed with an authorized APK, device serial, and authorization record. Codex account access does not provide a standalone model API credential.
 
 For Claude Code and Claude Desktop on macOS, see the [Claude MCP guide](CLAUDE.md). It includes the scope-bound stdio registration and optional startup-gated MobSF upload.
+
+## Pinned upstream actions
+
+The `msrf_scan` action is enabled only when the MCP server starts with
+`--msrf-executable` pointing to the reviewed MSRF installation. It scans the
+server-bound signed APK and returns bounded candidate metadata. The
+`mobix_import` action needs startup-bound `--mobix-root`, `--mobix-flow`,
+and `--mobix-input-root`; `--mobix-python` selects the isolated Python
+interpreter. It first filters a saved private mitmproxy flow to the scope's
+exact allowed hosts, then invokes Mobix's pinned offline analyzer. The
+upstream projects' broad MCP servers are not passed through. Both actions
+carry a null security verdict and cannot change the assessment gate or BOT
+checklist on their own. The [upstream base guide](UPSTREAM_BASE.md) records
+the pinned commits, Mac setup, and verified limitations.
 
 ## Validation level
 

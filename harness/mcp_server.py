@@ -93,12 +93,20 @@ class MCPServer:
 def serve_stdio(config_path: str | Path | None = None, *, stdin: BinaryIO | None = None,
                 stdout: BinaryIO | None = None, mobsf_connection: Any = None,
                 appium_url: str = "http://127.0.0.1:4723",
-                api_plan_path: str | Path | None = None) -> None:
+                api_plan_path: str | Path | None = None,
+                msrf_executable: str | Path | None = None,
+                mobix_root: str | Path | None = None,
+                mobix_flow: str | Path | None = None,
+                mobix_input_root: str | Path | None = None,
+                mobix_python: str | Path | None = None) -> None:
     """Serve newline-delimited UTF-8 JSON-RPC without logging to stdout."""
     input_stream = stdin or sys.stdin.buffer
     output_stream = stdout or sys.stdout.buffer
     server = MCPServer(HarnessTools(config_path, mobsf_connection=mobsf_connection,
-                                    appium_url=appium_url, api_plan_path=api_plan_path))
+                                    appium_url=appium_url, api_plan_path=api_plan_path,
+                                    msrf_executable=msrf_executable, mobix_root=mobix_root,
+                                    mobix_flow=mobix_flow, mobix_input_root=mobix_input_root,
+                                    mobix_python=mobix_python))
     while True:
         line = input_stream.readline(MAX_MESSAGE_BYTES + 1)
         if not line:
@@ -127,6 +135,11 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--allow-private-http", action="store_true")
     parser.add_argument("--appium-url", default="http://127.0.0.1:4723")
     parser.add_argument("--api-plan", type=Path, help="Operator-authored API plan bound at server startup")
+    parser.add_argument("--msrf-executable", type=Path, help="Startup-bound isolated MSRF CLI for selected APK scan")
+    parser.add_argument("--mobix-root", type=Path, help="Startup-bound pinned Mobix checkout")
+    parser.add_argument("--mobix-flow", type=Path, help="Startup-bound private traffic flow")
+    parser.add_argument("--mobix-input-root", type=Path, help="Allowed private traffic-flow directory")
+    parser.add_argument("--mobix-python", type=Path, help="Optional isolated Python for Mobix")
     args = parser.parse_args(argv)
     if bool(args.mobsf_url) != bool(args.mobsf_key_env):
         parser.error("--mobsf-url and --mobsf-key-env must be supplied together")
@@ -134,6 +147,13 @@ def main(argv: list[str] | None = None) -> int:
         parser.error("MobSF upload requires --config, --mobsf-url and --mobsf-key-env")
     if args.api_plan and not args.config:
         parser.error("--api-plan requires --config")
+    if args.msrf_executable and not args.config:
+        parser.error("--msrf-executable requires --config")
+    mobix_values = (args.mobix_root, args.mobix_flow, args.mobix_input_root)
+    if any(mobix_values) and (not all(mobix_values) or not args.config):
+        parser.error("Mobix import requires --config, --mobix-root, --mobix-flow and --mobix-input-root")
+    if args.mobix_python and not all(mobix_values):
+        parser.error("--mobix-python requires the Mobix import options")
     connection = None
     if args.mobsf_url:
         from .mobsf_adapter import MobSFConnection
@@ -141,7 +161,9 @@ def main(argv: list[str] | None = None) -> int:
                                      allow_upload=args.allow_mobsf_upload,
                                      allow_private_http=args.allow_private_http)
     serve_stdio(args.config, mobsf_connection=connection, appium_url=args.appium_url,
-                api_plan_path=args.api_plan)
+                api_plan_path=args.api_plan, msrf_executable=args.msrf_executable,
+                mobix_root=args.mobix_root, mobix_flow=args.mobix_flow,
+                mobix_input_root=args.mobix_input_root, mobix_python=args.mobix_python)
     return 0
 
 

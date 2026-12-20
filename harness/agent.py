@@ -74,6 +74,8 @@ TOOL_DEFINITIONS: tuple[dict[str, Any], ...] = (
     {"name": "compare_runs", "description": "Compare two frozen-run summaries without treating a latest PASS as closure.", "inputSchema": _schema({"baseline": {"type": "string", "pattern": "^[a-f0-9-]{36}$"}, "current": {"type": "string", "pattern": "^[a-f0-9-]{36}$"}}, ("baseline", "current"))},
     {"name": "tool_observations", "description": "List bounded, scope-matched external-tool metadata without raw scanner or UI content.", "inputSchema": _schema({"limit": {"type": "integer", "minimum": 1, "maximum": 50}})},
     {"name": "mobsf_scan", "description": "Upload the selected scoped APK only to the private MobSF origin explicitly enabled at server startup; scanner candidates have no verdict.", "inputSchema": _schema({})},
+    {"name": "msrf_scan", "description": "Run the startup-bound external MSRF CLI against the selected signed APK; import candidates without a verdict.", "inputSchema": _schema({})},
+    {"name": "mobix_import", "description": "Analyze the startup-bound private traffic flow with pinned Mobix after exact-host filtering; no verdict or raw traffic returned.", "inputSchema": _schema({})},
     {"name": "frida_observe", "description": "Observe a registered synthetic Android lab workflow with Frida; no security verdict.", "inputSchema": _schema({"workflow": {"type": "string", "enum": ["secure_log_control", "insecure_log_case"]}, "seconds": {"type": "integer", "minimum": 5, "maximum": 30}}, ("workflow",))},
     {"name": "appium_observe", "description": "Observe the registered secure synthetic Android lab UI workflow through a startup-bound loopback Appium server; no security verdict.", "inputSchema": _schema({})},
     {"name": "api_run", "description": "Run the operator-authored, startup-bound API response plan against the scope-allowed origin. Restricted exchanges stay local; assertion mismatches need review.", "inputSchema": _schema({})},
@@ -103,11 +105,23 @@ class HarnessTools:
     def __init__(self, config_path: str | Path | None = None, *,
                  mobsf_connection: Any = None,
                  appium_url: str = "http://127.0.0.1:4723",
-                 api_plan_path: str | Path | None = None):
+                 api_plan_path: str | Path | None = None,
+                 msrf_executable: str | Path | None = None,
+                 mobix_root: str | Path | None = None,
+                 mobix_flow: str | Path | None = None,
+                 mobix_input_root: str | Path | None = None,
+                 mobix_python: str | Path | None = None):
         self.config_path = Path(config_path).resolve() if config_path else None
         self.mobsf_connection = mobsf_connection
         self.appium_url = appium_url
         self.api_plan_path = Path(api_plan_path).resolve() if api_plan_path else None
+        self.msrf_executable = Path(msrf_executable).resolve() if msrf_executable else None
+        self.mobix_root = Path(mobix_root).resolve() if mobix_root else None
+        self.mobix_flow = Path(mobix_flow).resolve() if mobix_flow else None
+        self.mobix_input_root = Path(mobix_input_root).resolve() if mobix_input_root else None
+        self.mobix_python = Path(mobix_python).resolve() if mobix_python else None
+        if self.mobix_flow and not (self.mobix_root and self.mobix_input_root):
+            raise AgentError("Mobix import requires a pinned root and allowed flow directory")
         self._api_run_called = False
         self._api_scope: ScopeConfig | None = None
         self._api_plan_sha256: str | None = None
@@ -148,6 +162,8 @@ class HarnessTools:
             "screen_channels": ["ADB_UIAUTOMATOR_HIERARCHY"],
             "external_tools": {
                 "mobsf_scan_enabled": bool(self.mobsf_connection and self.mobsf_connection.allow_upload),
+                "msrf_scan_enabled": self.msrf_executable is not None,
+                "mobix_import_enabled": self.mobix_flow is not None,
                 "appium_observe": "synthetic_lab_only; loopback server checked on call",
                 "frida_observe": "synthetic_lab_only; live hook not yet validated",
                 "tool_observations": "stored metadata only; no automatic security verdict",
@@ -419,6 +435,32 @@ class HarnessTools:
                 "candidate_count": record["candidate_count"],
                 "candidate_counts": record["candidate_counts"],
                 "identity_status": record["identity_status"],
+                "observation_recorded": True}
+
+    def _tool_msrf_scan(self, arguments: Any) -> dict:
+        _args(arguments)
+        if self.msrf_executable is None:
+            raise AgentError("MSRF scan is disabled; bind --msrf-executable at MCP startup")
+        from .msrf_adapter import run_scoped_msrf_scan
+        result = run_scoped_msrf_scan(self._scope(), self.msrf_executable).to_dict()
+        allowed = ("tool", "validation_kind", "security_verdict", "scope_id", "package_id",
+                   "artifact_sha256", "candidate_count", "candidate_counts", "candidates_truncated",
+                   "version", "report_sha256")
+        return {**{key: result[key] for key in allowed if key in result},
+                "observation_recorded": True}
+
+    def _tool_mobix_import(self, arguments: Any) -> dict:
+        _args(arguments)
+        if self.mobix_flow is None or self.mobix_root is None or self.mobix_input_root is None:
+            raise AgentError("Mobix import is disabled; bind a private flow and pinned root at MCP startup")
+        from .mobix_adapter import analyze_mobix_capture
+        result = analyze_mobix_capture(
+            self._scope(), flow_path=self.mobix_flow, input_root=self.mobix_input_root,
+            mobix_root=self.mobix_root, python_executable=self.mobix_python)["observation"]
+        allowed = ("tool", "validation_kind", "security_verdict", "scope_id", "package_id",
+                   "artifact_sha256", "candidate_count", "candidates_truncated",
+                   "input_flow_sha256", "scoped_flow_count", "excluded_flow_count", "source_commit")
+        return {**{key: result[key] for key in allowed if key in result},
                 "observation_recorded": True}
 
     def _tool_frida_observe(self, arguments: Any) -> dict:

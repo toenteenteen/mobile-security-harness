@@ -305,12 +305,27 @@ def _gate_panel(report: dict | None, *, run_id: str | None = None) -> str:
 def _tool_observations_panel(config: ScopeConfig) -> str:
     """Display only scope-matched metadata, separate from assessment verdicts."""
     inventory = list_tool_observations(config, limit=20)
+
+    def candidate_details(item: dict) -> str:
+        preview = item.get("candidate_preview", [])
+        if not preview:
+            return ""
+        items = "".join(
+            f"<li><strong>{_h(candidate['kind'])}</strong> {_h(candidate['label'])}"
+            f" <small class='subline'>{_h(candidate['location'])}</small></li>"
+            for candidate in preview
+        )
+        more = " (preview; more retained privately)" if item.get("candidate_preview_truncated") else ""
+        return (f"<details><summary>Review {_h(len(preview))} candidates{_h(more)}</summary>"
+                f"<ul>{items}</ul><small>Scanner candidates need independent verification and PoC.</small>"
+                "</details>")
+
     rows = "".join(
         "<tr>"
-        f"<td><strong>{_h({'mobsf': 'MobSF', 'appium': 'Appium', 'frida': 'Frida'}[item['tool']])}</strong>"
-        f"<small class='subline'>{_h(item['validation_kind'])}</small></td>"
+        f"<td><strong>{_h({'mobsf': 'MobSF', 'msrf': 'MSRF', 'mobix': 'Mobix', 'appium': 'Appium', 'frida': 'Frida'}[item['tool']])}</strong>"
+        f"<small class='subline'>{_h(item['validation_kind'])}</small>{candidate_details(item)}</td>"
         f"<td>{_pill(item['status'], 'neutral')}</td>"
-        f"<td class='number'>{_h(item['candidate_count']) if item['tool'] == 'mobsf' else '—'}</td>"
+        f"<td class='number'>{_h(item['candidate_count']) if item['tool'] in {'mobsf', 'msrf', 'mobix'} else '—'}</td>"
         f"<td><code>{_h(item['artifact_sha256'])}</code></td>"
         f"<td><small>{_h(item['captured_at'] or 'Time unavailable')}</small></td>"
         "</tr>"

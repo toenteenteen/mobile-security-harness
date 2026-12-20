@@ -1,6 +1,6 @@
 # External tools in the harness
 
-The `tools` CLI keeps MobSF, Appium, and Frida behind the same selected scope
+The `tools` CLI keeps MobSF, MSRF, Mobix, Appium, and Frida behind the same selected scope
 and records bounded metadata under `<evidence_root>/tool-observations/`.
 The dashboard shows those records separately from assessment runs. Its optional
 device-action mode does not turn tool observations into verdicts.
@@ -22,6 +22,44 @@ python -B -m harness tools status --config configs/lab.example.json
 to MobSF or Appium or prove an instrumentation channel. All three actions below
 use the APK/device in `configs/lab.example.json`; no supplied tool-call path
 may expand that scope.
+
+## MSRF and Mobix: pinned upstream bases
+
+The [upstream base guide](UPSTREAM_BASE.md) records the exact source commits,
+licenses, Mac installer, and current validation. The helper clones both engines
+outside Git and installs MSRF with its MobSF and proxy dependency groups:
+
+~~~bash
+bash integrations/upstream/install-macos.sh
+UPSTREAM_ROOT="$HOME/Library/Application Support/mobile-security-harness/upstream"
+~~~
+
+With a signed APK and reviewed scope, run MSRF's static engine through the
+harness. The MSRF binary must be from the isolated pinned installation:
+
+~~~bash
+python -B -m harness tools msrf --config /path/to/scope.json \
+  --executable "$UPSTREAM_ROOT/msrf-venv/bin/msrf"
+~~~
+
+Mobix currently runs on a previously captured private mitmproxy flow. The
+harness first selects exact allowed hosts, then calls the pinned offline
+analyzer. A nonempty allowed-host list and a flow file outside Git are required:
+
+~~~bash
+python -B -m harness tools mobix --config /path/to/scope.json \
+  --flow /path/to/private/flows/session.mitm \
+  --input-root /path/to/private/flows \
+  --mobix-root "$UPSTREAM_ROOT/mobix" \
+  --python "$UPSTREAM_ROOT/msrf-venv/bin/python"
+~~~
+
+Only sanitized candidate metadata enters the dashboard and scoped MCP.
+MSRF's full dependency group scanned a signed lab APK on Windows; the scoped
+adapter imported 18 candidates in the Windows lab. Mac execution remains
+untested. Mobix live capture and
+MuMu automation are not enabled through this wrapper. Neither engine changes
+the report gate or BOT checklist from candidate counts alone.
 
 ## MobSF: scoped static scan
 

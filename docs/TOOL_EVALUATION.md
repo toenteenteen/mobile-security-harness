@@ -46,7 +46,13 @@ warns that tool output can contain both false positives and false negatives;
 an imported finding is a candidate until the scoped test supplies independent
 evidence.
 
-## Base harness decision after the DVBA lab run
+## Current upstream-base decision (19 December 2026)
+
+Following the operator's direction, MSRF and Mobix are now pinned external execution bases. The harness invokes MSRF for a selected signed-APK scan and Mobix for offline analysis of an exact-host subset of a private mitmproxy flow. Our own code supplies the scope and artifact checks, private evidence, BOT review, dashboard, and bounded Claude MCP actions. See the [upstream base guide](UPSTREAM_BASE.md) for commits, setup, commands, and limits. Neither upstream source tree is copied into this repository.
+
+The full MSRF MobSF dependency group passed SAST preflight and scanned the signed DVBA lab APK on Windows. The result is an 18-row appsec subset, not a side-by-side detection score against the 81 candidates imported from a separate full MobSF report. The scoped MSRF adapter scanned the signed Windows lab APK and displayed 18 candidates; Mac installation and execution remain unvalidated. Mobix's pinned offline analyzer is integrated behind an exact-host filter; live capture and MuMu device automation remain unvalidated here. The source BOT workbook is not completed by scanner counts.
+
+## Historical base decision after the DVBA lab run
 
 Keep this repository as the coordinator for scope, artifact/device identity,
 execution, evidence, and reporting. Add specialized tools behind bounded
@@ -115,21 +121,22 @@ metadata that the dashboard and MCP `tool_observations` tool can list. The
 scope-bound MCP server also exposes typed actions for all three; MobSF upload
 requires an explicit private origin and opt-in at server startup. None of
 these outputs enters PASS/FAIL coverage. The new contracts pass local tests;
-there is still no real MobSF service scan, new scoped Appium live session,
-successful Frida hook, or Mac emulator run. The original DVBA client login
+the private v4.6.9 MobSF service subsequently scanned the signed DVBA lab APK
+and imported 81 candidates with a null verdict. There has been no new scoped
+Appium live session, successful Frida hook, or Mac emulator run. The original DVBA client login
 finding was reproduced separately where the synthetic-only runner could not
 execute the app; the new client observation lane has only an unauthenticated
 and idle-window live smoke so far.
 
-## Integration order and acceptance checks
+## Earlier integration order and acceptance checks
 
 1. **MobSF static:** keep its service private and upload explicitly. Confirm
    the returned report hash against the actual APK, retain bounded scanner
    metadata, and show candidates separately from test verdicts. Accept
    live-service maturity only after a real private MobSF service runs a
    synthetic APK and the report can be reconstructed without claiming a PASS from an
-   empty scan. The existing [MobSF adapter](MOBSF.md) has only fake-server
-   contract validation.
+   empty scan. The [MobSF adapter](MOBSF.md) has a private live DVBA lab scan
+   as well as fake-server contract tests.
 2. **Appium UI:** add only as a selectable transport for registered lab flows.
    Accept after selected-device/package checks, cleanup, and the independent
    log or IPC security assertion still produce the same result with and
