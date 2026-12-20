@@ -11,8 +11,7 @@ scanned the same signed APK on Windows. It imported 18 appsec candidates
 (6 high, 10 warning, 2 info), retained a private 688,701-byte report, and
 showed one valid observation and 18 candidates in the dashboard. These
 counts cover different report sections and are not a detection comparison.
-See the [upstream base guide](UPSTREAM_BASE.md). No local Mac execution of
-these upstream engines has been observed.
+See the [upstream base guide](UPSTREAM_BASE.md). The manual pinned-upstream workflow at commit `cbeb1bc` passed on hosted [Apple Silicon](https://github.com/toenteenteen/mobile-security-harness/actions/runs/50584463380) and [Intel](https://github.com/toenteenteen/mobile-security-harness/actions/runs/50584461066) Macs: both installed the pinned engines, built a source-controlled signed APK, scanned it through the scoped MSRF adapter, and ran the offline test suite. The hosted runs used no emulator, DVBA APK, or user Mac.
 
 ## Fixture checks
 

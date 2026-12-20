@@ -123,8 +123,7 @@ nonzero; inspect its printed status before scanning. The helper does not run
 Mobix's host installer or start traffic capture. Follow the
 [upstream base guide](UPSTREAM_BASE.md) for the scoped MSRF APK command and
 Mobix offline flow command. Both engines return candidate observations, not
-automatic security verdicts. Their Mac installation and live device paths have
-not yet been validated in this project.
+automatic security verdicts. Their pinned install and synthetic MSRF scan passed on hosted [Apple Silicon](https://github.com/toenteenteen/mobile-security-harness/actions/runs/50584463380) and [Intel](https://github.com/toenteenteen/mobile-security-harness/actions/runs/50584461066) Macs. The user's local Mac and Mobix live device paths remain unvalidated.
 
 Each full lab suite deliberately contains a secure negative control, an
 insecure synthetic case, and a blocked case. **Exit code 2 is expected** from

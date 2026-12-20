@@ -12,7 +12,7 @@ The harness now has scoped entry points for [MSRF](https://github.com/keyuraghao
 bash integrations/upstream/install-macos.sh
 ~~~
 
-The installer requires Python 3.12 for MSRF and exits nonzero unless its SAST preflight reports ready. The Mobix integration processes an already captured private flow after exact-host filtering; it does not start Mobix live capture or claim that all app traffic was observed. A direct MSRF scan of the signed DVBA lab APK worked on Windows with the full MobSF dependency group; the scoped adapter also imported 18 candidates and displayed them in the Windows lab dashboard; Mac execution remains untested.
+The installer requires Python 3.12 for MSRF and exits nonzero unless its SAST preflight reports ready. The Mobix integration processes an already captured private flow after exact-host filtering; it does not start Mobix live capture or claim that all app traffic was observed. A direct MSRF scan of the signed DVBA lab APK worked on Windows with the full MobSF dependency group; the scoped adapter also imported 18 candidates and displayed them in the Windows lab dashboard; Hosted Apple Silicon and Intel Mac jobs now pass the pinned upstream install, synthetic signed-APK scan, and offline harness tests; a local user Mac/device run remains untested.
 
 ## Quick start on macOS
 

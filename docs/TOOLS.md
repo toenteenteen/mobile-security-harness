@@ -56,8 +56,7 @@ python -B -m harness tools mobix --config /path/to/scope.json \
 
 Only sanitized candidate metadata enters the dashboard and scoped MCP.
 MSRF's full dependency group scanned a signed lab APK on Windows; the scoped
-adapter imported 18 candidates in the Windows lab. Mac execution remains
-untested. Mobix live capture and
+adapter imported 18 candidates in the Windows lab. Hosted Apple Silicon and Intel Mac synthetic signed-APK scans pass; a local user Mac/device run remains untested. Mobix live capture and
 MuMu automation are not enabled through this wrapper. Neither engine changes
 the report gate or BOT checklist from candidate counts alone.
 
