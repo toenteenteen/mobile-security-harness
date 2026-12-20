@@ -1,0 +1,98 @@
+name: Pinned upstream macOS lab scan
+
+# Manual only: installs upstream dependencies and scans the source-controlled lab APK.
+on:
+  workflow_dispatch:
+    inputs:
+      macos_runner:
+        description: macOS architecture to validate
+        required: true
+        default: macos-15
+        type: choice
+        options:
+          - macos-15
+          - macos-15-intel
+
+permissions:
+  contents: read
+
+jobs:
+  upstream-lab:
+    runs-on: ${{ inputs.macos_runner }}
+    timeout-minutes: 45
+    steps:
+      - name: Check out harness
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Set up Python 3.12
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.12'
+      - name: Set up JDK 17
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Install upstream prerequisites
+        shell: bash
+        run: |
+          set -euo pipefail
+          export HOMEBREW_NO_AUTO_UPDATE=1
+          if ! command -v jadx >/dev/null 2>&1; then brew install jadx; fi
+          python -m pip install --disable-pip-version-check uv==0.12.3
+          jadx --version
+          java -version
+      - name: Install pinned upstream engines
+        shell: bash
+        run: bash integrations/upstream/install-macos.sh "$RUNNER_TEMP/upstream"
+      - name: Build synthetic signed APK and private scope
+        shell: bash
+        run: |
+          set -euo pipefail
+          : "${ANDROID_SDK_ROOT:?Android SDK required}"
+          python -m pip install --disable-pip-version-check --no-deps .
+          python -m harness lab-build --sdk-root "$ANDROID_SDK_ROOT" --output-dir "$RUNNER_TEMP/lab-apk"
+          python - <<'PY'
+          import json
+          import os
+          from pathlib import Path
+          temp = Path(os.environ['RUNNER_TEMP'])
+          root = Path(os.environ['GITHUB_WORKSPACE'])
+          scope = {
+              'scope_id': 'upstream-synthetic-ci',
+              'authorization': 'source-controlled synthetic CI lab',
+              'artifact_path': str(temp / 'lab-apk' / 'harness-lab.apk'),
+              'package_id': 'com.example.harnesslab',
+              'build_variant': 'LAB',
+              'device_serial': 'offline-ci',
+              'allowed_packages': ['com.example.harnesslab'],
+              'allowed_hosts': ['api.lab.test'],
+              'workflow_path': str(root / 'workflows' / 'lab.json'),
+              'evidence_root': str(temp / 'upstream-evidence'),
+          }
+          (temp / 'upstream-scope.json').write_text(json.dumps(scope), encoding='utf-8')
+          PY
+      - name: Scan synthetic APK through scoped MSRF adapter
+        shell: bash
+        run: |
+          set -euo pipefail
+          python -B -m harness tools msrf \
+            --config "$RUNNER_TEMP/upstream-scope.json" \
+            --executable "$RUNNER_TEMP/upstream/msrf-venv/bin/msrf" \
+            > "$RUNNER_TEMP/msrf-summary.json"
+          python - <<'PY'
+          import json
+          import os
+          from pathlib import Path
+          report = json.loads((Path(os.environ['RUNNER_TEMP']) / 'msrf-summary.json').read_text())
+          assert report['tool'] == 'msrf'
+          assert report['validation_kind'] == 'IMPORT'
+          assert report['security_verdict'] is None
+          assert report['package_id'] == 'com.example.harnesslab'
+          assert len(report['artifact_sha256']) == 64
+          assert len(report['report_sha256']) == 64
+          print('Scoped MSRF candidate count:', report['candidate_count'])
+          PY
+      - name: Run offline harness tests
+        run: python -B -m unittest discover -s tests -q
