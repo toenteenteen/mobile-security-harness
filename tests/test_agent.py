@@ -31,16 +31,31 @@ class AgentTests(unittest.TestCase):
         disabled = HarnessTools()
         with self.assertRaisesRegex(AgentError, "disabled"):
             disabled.call("api_run", {})
-        frozen_scope = object()
-        with patch("harness.agent.load_config", return_value=frozen_scope), \
-             patch("harness.api_checks.load_api_plan", return_value=({}, "a" * 64)):
-            enabled = HarnessTools(config_path="scope.json", api_plan_path="api-plan.json")
-        with patch("harness.api_checks.run_api_plan", return_value={"counts": {"PASS": 1}}) as runner:
-            self.assertEqual(enabled.call("api_run", {})["counts"]["PASS"], 1)
-            with self.assertRaisesRegex(AgentError, "already ran"):
-                enabled.call("api_run", {})
-            runner.assert_called_once_with(frozen_scope, enabled.api_plan_path,
-                                           expected_plan_sha256="a" * 64)
+        frozen_scope = SimpleNamespace(scope_id="test", authorization="approved")
+        with TemporaryDirectory() as directory:
+            scope_file = Path(directory) / "scope.json"
+            scope_file.write_text('{"scope_id":"test"}', encoding="utf-8")
+            with patch("harness.agent.load_config", return_value=frozen_scope), \
+                 patch("harness.api_checks.load_api_plan", return_value=({}, "a" * 64)):
+                enabled = HarnessTools(config_path=scope_file, api_plan_path="api-plan.json")
+            with patch("harness.api_checks.run_api_plan", return_value={"counts": {"PASS": 1}}) as runner:
+                self.assertEqual(enabled.call("api_run", {})["counts"]["PASS"], 1)
+                with self.assertRaisesRegex(AgentError, "already ran"):
+                    enabled.call("api_run", {})
+                runner.assert_called_once_with(frozen_scope, enabled.api_plan_path,
+                                               expected_plan_sha256="a" * 64)
+
+    def test_scope_change_during_mcp_session_fails_closed(self) -> None:
+        frozen_scope = SimpleNamespace(scope_id="test", authorization="approved")
+        with TemporaryDirectory() as directory:
+            scope_file = Path(directory) / "scope.json"
+            scope_file.write_text('{"package_id":"lab.one"}', encoding="utf-8")
+            with patch("harness.agent.load_config", return_value=frozen_scope):
+                tools = HarnessTools(config_path=scope_file)
+            self.assertIs(tools._scope(require_artifact=False), frozen_scope)
+            scope_file.write_text('{"package_id":"lab.two"}', encoding="utf-8")
+            with self.assertRaisesRegex(AgentError, "Bound scope file changed"):
+                tools._scope(require_artifact=False)
 
     def test_replay_executes_typed_actions_and_checkpoints(self):
         tools = FakeTools()

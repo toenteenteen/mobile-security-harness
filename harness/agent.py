@@ -8,6 +8,7 @@ from __future__ import annotations
 
 from dataclasses import asdict, dataclass
 from datetime import datetime, timezone
+import hashlib
 import json
 import math
 import os
@@ -122,6 +123,16 @@ class HarnessTools:
         self.mobix_python = Path(mobix_python).resolve() if mobix_python else None
         if self.mobix_flow and not (self.mobix_root and self.mobix_input_root):
             raise AgentError("Mobix import requires a pinned root and allowed flow directory")
+        self._bound_scope: ScopeConfig | None = None
+        self._scope_sha256: str | None = None
+        if self.config_path is not None:
+            # Bind the parsed target once. A changed scope file must fail closed
+            # instead of silently switching package, device, or allowed hosts.
+            original = self.config_path.read_bytes()
+            self._bound_scope = load_config(self.config_path, require_artifact=False)
+            if self.config_path.read_bytes() != original:
+                raise AgentError("Scope changed while the MCP server was starting")
+            self._scope_sha256 = hashlib.sha256(original).hexdigest()
         self._api_run_called = False
         self._api_scope: ScopeConfig | None = None
         self._api_plan_sha256: str | None = None
@@ -129,16 +140,24 @@ class HarnessTools:
             if self.config_path is None:
                 raise AgentError("API plan requires a startup-bound scope config")
             from .api_checks import load_api_plan
-            self._api_scope = load_config(self.config_path, require_artifact=False)
+            self._api_scope = self._bound_scope
             _, self._api_plan_sha256 = load_api_plan(self._api_scope, self.api_plan_path)
 
     def list_tools(self) -> list[dict[str, Any]]:
         return [dict(tool) for tool in TOOL_DEFINITIONS]
 
     def _scope(self, *, require_artifact: bool = True) -> ScopeConfig:
-        if self.config_path is None:
+        if self.config_path is None or self._bound_scope is None:
             raise AgentError("No assessment scope was bound when this server started")
-        config = load_config(self.config_path, require_artifact=require_artifact)
+        try:
+            current_sha256 = hashlib.sha256(self.config_path.read_bytes()).hexdigest()
+        except OSError as exc:
+            raise AgentError("Bound scope file is unavailable; restart with a reviewed scope") from exc
+        if current_sha256 != self._scope_sha256:
+            raise AgentError("Bound scope file changed; restart with a reviewed scope")
+        config = self._bound_scope
+        if require_artifact and not config.artifact_path.is_file():
+            raise AgentError("Bound APK is unavailable; restore the selected artifact")
         if config.authorization.strip().upper() in {"REVIEW_REQUIRED", "TODO", "PLACEHOLDER"}:
             raise AgentError("Assessment authorization is still a placeholder")
         if config.scope_id.strip().upper() in {"REVIEW_REQUIRED", "TODO", "PLACEHOLDER"}:
@@ -177,6 +196,7 @@ class HarnessTools:
         _args(arguments)
         if self.api_plan_path is None:
             raise AgentError("API plan is disabled; bind --api-plan at MCP startup")
+        self._scope(require_artifact=False)
         if self._api_run_called:
             raise AgentError("API plan already ran in this MCP session; restart to run it again")
         self._api_run_called = True
@@ -371,7 +391,7 @@ class HarnessTools:
         if workflow.package_id != config.package_id:
             raise AgentError("Workflow package does not match the selected scope")
         from .__main__ import _replay
-        return {"source_kind": "LIVE_DEVICE", **_replay(config.config_path, name), "security_verdict": None}
+        return {"source_kind": "LIVE_DEVICE", **_replay(config, name), "security_verdict": None}
 
     def _tool_run_registered_tests(self, arguments: Any) -> dict:
         args = _args(arguments, required=("mode",), optional=("case",))

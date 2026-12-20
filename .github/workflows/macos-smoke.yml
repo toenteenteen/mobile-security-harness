@@ -26,6 +26,13 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - name: Check Mac setup shell syntax
+        shell: bash
+        run: |
+          set -euo pipefail
+          bash -n integrations/upstream/install-macos.sh
+          bash -n integrations/codex/setup-macos.sh
+          bash -n integrations/codex/serve-macos.sh
       - name: Set up Python
         uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
@@ -54,6 +61,8 @@ jobs:
           python -m pip wheel --disable-pip-version-check --no-deps --wheel-dir "$RUNNER_TEMP/harness-wheel" .
           python -m pip install --disable-pip-version-check --no-deps "$RUNNER_TEMP"/harness-wheel/mobile_security_harness-*.whl
           mobile-harness --help
+      - name: Check Codex MCP stdio contract
+        run: bash integrations/codex/setup-macos.sh --offline-smoke
       - name: Build synthetic APKs from installed wheel outside checkout
         shell: bash
         run: |
@@ -68,6 +77,79 @@ jobs:
           mobile-harness artifact inspect --path "$build_root/log/harness-lab.apk"
           mobile-harness artifact inspect --path "$build_root/platform/provider-lab.apk"
           mobile-harness artifact inspect --path "$build_root/platform/helper-probe.apk"
+      - name: Check scoped Codex MCP read-only audit
+        shell: bash
+        run: |
+          set -euo pipefail
+          python - <<'PY'
+          import json
+          import os
+          from pathlib import Path
+
+          temp = Path(os.environ['RUNNER_TEMP'])
+          workspace = Path(os.environ['GITHUB_WORKSPACE'])
+          scope = {
+              'scope_id': 'codex-synthetic-ci',
+              'authorization': 'Source-controlled synthetic APK for CI read-only audit',
+              'artifact_path': str(temp / 'harness-built-apks' / 'log' / 'harness-lab.apk'),
+              'package_id': 'com.example.harnesslab',
+              'build_variant': 'LAB',
+              'device_serial': 'offline-ci',
+              'allowed_packages': ['com.example.harnesslab'],
+              'allowed_hosts': ['api.lab.test'],
+              'workflow_path': str(workspace / 'workflows' / 'lab.json'),
+              'evidence_root': str(temp / 'codex-evidence'),
+          }
+          (temp / 'codex-scope.json').write_text(json.dumps(scope), encoding='utf-8')
+          PY
+          python -B integrations/codex/smoke.py --scope "$RUNNER_TEMP/codex-scope.json"
+      - name: Check local dashboard HTTP
+        shell: bash
+        run: |
+          set -euo pipefail
+          python - <<'PY'
+          import os
+          from pathlib import Path
+          import socket
+          import subprocess
+          import sys
+          import time
+          from urllib.error import URLError
+          from urllib.request import urlopen
+
+          with socket.socket() as probe:
+              probe.bind(('127.0.0.1', 0))
+              port = probe.getsockname()[1]
+          command = [sys.executable, '-B', '-m', 'harness', 'dashboard',
+                     '--config', str(Path(os.environ['RUNNER_TEMP']) / 'codex-scope.json'),
+                     '--port', str(port)]
+          server = subprocess.Popen(command, stdout=subprocess.DEVNULL,
+                                    stderr=subprocess.PIPE)
+          try:
+              deadline = time.monotonic() + 30
+              while time.monotonic() < deadline:
+                  if server.poll() is not None:
+                      raise RuntimeError('Dashboard exited before serving HTTP')
+                  try:
+                      with urlopen(f'http://127.0.0.1:{port}/', timeout=8) as response:
+                          body = response.read(64 * 1024).decode('utf-8')
+                          assert response.status == 200
+                          assert 'codex-synthetic-ci' in body
+                          print('Dashboard loopback HTTP: PASS')
+                          break
+                  except (URLError, TimeoutError):
+                      time.sleep(0.25)
+              else:
+                  raise RuntimeError('Dashboard did not serve HTTP within 30 seconds')
+          finally:
+              if server.poll() is None:
+                  server.terminate()
+              try:
+                  server.wait(timeout=5)
+              except subprocess.TimeoutExpired:
+                  server.kill()
+                  server.wait(timeout=5)
+          PY
       - name: Run deterministic offline tests
         run: python -B -m unittest discover -s tests -q
       - name: Run fixture demonstration

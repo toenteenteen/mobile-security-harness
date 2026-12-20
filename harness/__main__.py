@@ -9,6 +9,8 @@ from pathlib import Path
 import sys
 from uuid import uuid4
 
+from .config import ScopeConfig
+
 
 def _emit(value: object) -> None:
     print(json.dumps(value, ensure_ascii=False, indent=2, default=str))
@@ -221,13 +223,13 @@ def _parser() -> argparse.ArgumentParser:
     return parser
 
 
-def _replay(config_path: Path, workflow_name: str) -> dict:
+def _replay(config_path: Path | ScopeConfig, workflow_name: str) -> dict:
     from .artifact import inspect_apk, verify_installed_apk
     from .config import load_config
     from .device import ADBDevice, DeviceLease
     from .ui import load_workflow, replay
 
-    config = load_config(config_path)
+    config = config_path if isinstance(config_path, ScopeConfig) else load_config(config_path)
     if config.package_id != "com.example.harnesslab" or config.build_variant != "LAB":
         raise ValueError("This replay command currently supports only the source-controlled synthetic LAB app")
     artifact = inspect_apk(config.artifact_path)

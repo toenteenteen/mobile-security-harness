@@ -24,8 +24,22 @@ if ! command -v python3.12 >/dev/null 2>&1; then
   echo "Python 3.12 is required by MSRF; install it and retry." >&2
   exit 2
 fi
-if ! command -v java >/dev/null 2>&1 || ! java -version >/dev/null 2>&1; then
-  echo "A working JDK 17 java command is required; install it and retry." >&2
+if ! python3.12 -c 'import sys; sys.exit(0 if sys.version_info[:2] == (3, 12) else 1)'; then
+  echo "The python3.12 command must run Python 3.12." >&2
+  exit 2
+fi
+if ! command -v java >/dev/null 2>&1 || ! command -v javac >/dev/null 2>&1; then
+  echo "JDK 17 java and javac commands are required; install JDK 17 and retry." >&2
+  exit 2
+fi
+if ! JAVA_VERSION_LINE="$(java -version 2>&1 | sed -n '1p')" ||
+   ! JAVAC_VERSION_LINE="$(javac -version 2>&1 | sed -n '1p')"; then
+  echo "Working JDK 17 java and javac commands are required; check JAVA_HOME and retry." >&2
+  exit 2
+fi
+if [[ ! "$JAVA_VERSION_LINE" =~ version[[:space:]]\"17([.+-]|\"|$) ]] ||
+   [[ ! "$JAVAC_VERSION_LINE" =~ ^javac[[:space:]]17([.+-]|$) ]]; then
+  echo "JDK 17 is required for both java and javac; set JAVA_HOME to JDK 17 and retry." >&2
   exit 2
 fi
 if ! command -v jadx >/dev/null 2>&1 || ! jadx --version >/dev/null 2>&1; then
@@ -41,6 +55,14 @@ if [ -L "$UPSTREAM_ROOT" ]; then
   echo "Upstream root must not be a symlink." >&2
   exit 2
 fi
+HARNESS_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd -P)"
+UPSTREAM_ROOT="$(python3.12 -c 'from pathlib import Path; import sys; print(Path(sys.argv[1]).expanduser().resolve())' "$UPSTREAM_ROOT")"
+case "$UPSTREAM_ROOT" in
+  "$HARNESS_ROOT"|"$HARNESS_ROOT"/*)
+    echo "Upstream root must be outside the harness Git checkout." >&2
+    exit 2
+    ;;
+esac
 mkdir -p "$UPSTREAM_ROOT"
 UPSTREAM_ROOT="$(cd "$UPSTREAM_ROOT" && pwd -P)"
 MSRF_DIR="$UPSTREAM_ROOT/msrf"
@@ -91,6 +113,10 @@ clone_pin() {
 clone_pin "$MSRF_REPO" "$MSRF_COMMIT" "$MSRF_DIR"
 clone_pin "$MOBIX_REPO" "$MOBIX_COMMIT" "$MOBIX_DIR"
 
+if [ -L "$VENV_DIR" ]; then
+  echo "Refusing a symlinked MSRF environment: $VENV_DIR" >&2
+  exit 2
+fi
 if [ -e "$VENV_DIR" ] && [ ! -x "$VENV_DIR/bin/python" ]; then
   echo "Existing MSRF environment is incomplete; review it before retrying: $VENV_DIR" >&2
   exit 2

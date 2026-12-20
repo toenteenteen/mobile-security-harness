@@ -6,7 +6,7 @@ The earlier MVP source and ZIP referenced in the supplied specification were una
 
 ## Upstream execution bases
 
-The harness now has scoped entry points for [MSRF](https://github.com/keyuraghao/Mobile-Security-Research-Framework) static APK analysis and [Mobix](https://github.com/blackfoxxx/Mobix) offline HTTP flow analysis. Both upstream projects are pinned and installed outside this repository. Our scope, signed-APK identity, evidence, BOT review, dashboard, and Claude MCP layer sit around their output. The [upstream base guide](docs/UPSTREAM_BASE.md) has the exact commits, Mac installer, commands, and verified limitations.
+The harness now has scoped entry points for [MSRF](https://github.com/keyuraghao/Mobile-Security-Research-Framework) static APK analysis and [Mobix](https://github.com/blackfoxxx/Mobix) offline HTTP flow analysis. Both upstream projects are pinned and installed outside this repository. Our scope, signed-APK identity, evidence, BOT review, dashboard, and MCP layer sit around their output. The [upstream base guide](docs/UPSTREAM_BASE.md) has the exact commits, Mac installer, commands, and verified limitations.
 
 ~~~bash
 bash integrations/upstream/install-macos.sh
@@ -119,7 +119,7 @@ Exit codes: `0` means the command succeeded (and a report gate, if applicable, p
 
 - [Architecture](docs/ARCHITECTURE.md), [security model](docs/SECURITY_MODEL.md), and [coverage rules](docs/COVERAGE.md)
 - [macOS setup and manual CI check](docs/MACOS.md)
-- [Pinned MSRF/Mobix bases](docs/UPSTREAM_BASE.md), [external tools](docs/TOOLS.md), [Claude MCP connection](docs/CLAUDE.md), [copy-paste Claude Code installation prompt](docs/CLAUDE_INSTALL_PROMPT.md), and [tool-fit assessment](docs/TOOL_EVALUATION.md)
+- [Codex on Mac](docs/CODEX.md), [pinned MSRF/Mobix bases](docs/UPSTREAM_BASE.md), [external tools](docs/TOOLS.md), [Claude MCP connection](docs/CLAUDE.md), [copy-paste Claude Code installation prompt](docs/CLAUDE_INSTALL_PROMPT.md), and [tool-fit assessment](docs/TOOL_EVALUATION.md)
 - [Target UAT onboarding inputs](docs/UAT_ONBOARDING.md)
 - [Validation evidence](docs/VALIDATION.md), [known limitations](docs/KNOWN_LIMITATIONS.md), and [tool compatibility](docs/TOOL_COMPATIBILITY.md)
 - [Local lab operations and retained artifacts](docs/LAB_OPERATIONS.md)

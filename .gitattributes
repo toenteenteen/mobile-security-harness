@@ -1,0 +1,10 @@
+# Pinned catalog snapshots are byte-hashed at runtime.
+catalog/** text=auto eol=lf
+
+# Source and workflow fixtures have pinned SHA-256 values in the lab plan.
+lab/** text=auto eol=lf
+workflows/** text=auto eol=lf
+configs/** text=auto eol=lf
+
+# Keep executable shell scripts runnable after a Windows checkout.
+*.sh text eol=lf

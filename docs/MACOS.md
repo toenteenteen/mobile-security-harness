@@ -20,7 +20,9 @@ your Mac's Apple Silicon or Intel architecture from the
 shows the package identifiers used below. Install Python from
 [python.org](https://www.python.org/downloads/macos/) and JDK 17 from
 [Eclipse Temurin](https://adoptium.net/temurin/releases/?version=17) if these
-versions are not already present.
+versions are not already present. Choose Python 3.12 if you also plan to run
+the pinned MSRF engine; its isolated environment requires that exact minor
+version.
 
 Clone the repository, then run
 these commands in Terminal. Set
@@ -104,6 +106,7 @@ UiAutomator2 observation, and an optional Frida lab observer. The [Claude
 Code/Desktop guide](CLAUDE.md) registers the same scope-bound harness over
 local MCP stdio. These optional integrations are not required for the core
 ADB lab and do not turn scanner or UI observations into PASS/FAIL verdicts.
+For a Codex-first MCP setup with a private scope, see [Codex on Mac](CODEX.md).
 
 ## Add the pinned upstream engines
 
