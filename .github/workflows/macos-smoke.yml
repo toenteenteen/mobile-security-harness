@@ -114,8 +114,8 @@ jobs:
           import subprocess
           import sys
           import time
-          from urllib.error import URLError
-          from urllib.request import urlopen
+          from urllib.error import HTTPError, URLError
+          from urllib.request import ProxyHandler, build_opener
 
           with socket.socket() as probe:
               probe.bind(('127.0.0.1', 0))
@@ -125,18 +125,22 @@ jobs:
                      '--port', str(port)]
           server = subprocess.Popen(command, stdout=subprocess.DEVNULL,
                                     stderr=subprocess.PIPE)
+          opener = build_opener(ProxyHandler({}))
           try:
               deadline = time.monotonic() + 30
               while time.monotonic() < deadline:
                   if server.poll() is not None:
                       raise RuntimeError('Dashboard exited before serving HTTP')
                   try:
-                      with urlopen(f'http://127.0.0.1:{port}/', timeout=8) as response:
+                      with opener.open(f'http://127.0.0.1:{port}/', timeout=8) as response:
                           body = response.read(64 * 1024).decode('utf-8')
                           assert response.status == 200
                           assert 'codex-synthetic-ci' in body
                           print('Dashboard loopback HTTP: PASS')
                           break
+                  except HTTPError as exc:
+                      detail = exc.read(512).decode('utf-8', 'replace')
+                      raise RuntimeError(f'Dashboard returned HTTP {exc.code}: {detail}') from exc
                   except (URLError, TimeoutError):
                       time.sleep(0.25)
               else:
