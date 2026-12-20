@@ -126,6 +126,7 @@ jobs:
           server = subprocess.Popen(command, stdout=subprocess.DEVNULL,
                                     stderr=subprocess.PIPE)
           opener = build_opener(ProxyHandler({}))
+          last_error = 'none'
           try:
               deadline = time.monotonic() + 30
               while time.monotonic() < deadline:
@@ -141,10 +142,19 @@ jobs:
                   except HTTPError as exc:
                       detail = exc.read(512).decode('utf-8', 'replace')
                       raise RuntimeError(f'Dashboard returned HTTP {exc.code}: {detail}') from exc
-                  except (URLError, TimeoutError):
+                  except (URLError, TimeoutError) as exc:
+                      last_error = f'{type(exc).__name__}: {getattr(exc, "reason", str(exc))}'
                       time.sleep(0.25)
               else:
-                  raise RuntimeError('Dashboard did not serve HTTP within 30 seconds')
+                  server.terminate()
+                  try:
+                      server.wait(timeout=5)
+                  except subprocess.TimeoutExpired:
+                      server.kill()
+                      server.wait(timeout=5)
+                  stderr = server.stderr.read(2000).decode('utf-8', 'replace')
+                  raise RuntimeError(f'Dashboard did not serve HTTP within 30 seconds; '
+                                     f'last_error={last_error}; exit={server.returncode}; stderr={stderr}')
           finally:
               if server.poll() is None:
                   server.terminate()
