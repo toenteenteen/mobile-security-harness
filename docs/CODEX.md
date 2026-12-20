@@ -15,8 +15,8 @@ codex login
 git clone https://github.com/toenteenteen/mobile-security-harness.git
 cd mobile-security-harness
 export JAVA_HOME="$(/usr/libexec/java_home -v 17)"
-export PATH="$JAVA_HOME/bin:$PATH"
 export ANDROID_SDK_ROOT="${ANDROID_SDK_ROOT:-$HOME/Library/Android/sdk}"
+export PATH="$JAVA_HOME/bin:$ANDROID_SDK_ROOT/platform-tools:$PATH"
 bash integrations/codex/setup-macos.sh --offline-smoke
 adb devices -l
 bash integrations/codex/setup-macos.sh \
