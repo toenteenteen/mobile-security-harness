@@ -19,6 +19,7 @@ from pathlib import Path
 import re
 import secrets
 import sqlite3
+from socketserver import TCPServer
 from threading import Lock
 from urllib.parse import parse_qs, urlsplit
 
@@ -49,6 +50,15 @@ SHA256 = re.compile(r"[0-9a-f]{64}\Z")
 
 class DashboardError(ValueError):
     pass
+
+
+class _LoopbackHTTPServer(ThreadingHTTPServer):
+    def server_bind(self) -> None:
+        # HTTPServer.server_bind does a reverse-DNS lookup of 127.0.0.1.
+        # That lookup can stall on hosted Macs even though the bind succeeds.
+        TCPServer.server_bind(self)
+        self.server_name = self.server_address[0]
+        self.server_port = self.server_address[1]
 
 
 def _h(value: object) -> str:
@@ -1536,7 +1546,7 @@ def make_server(config: ScopeConfig, port: int = 8765, *,
                 return
             self._redirect(f"/device?receipt={receipt}")
 
-    return ThreadingHTTPServer(("127.0.0.1", port), Handler)
+    return _LoopbackHTTPServer(("127.0.0.1", port), Handler)
 
 
 def serve_dashboard(config: ScopeConfig, port: int = 8765, *,

@@ -65,6 +65,13 @@ def inventory_for(config: ScopeConfig) -> dict:
 
 
 class DashboardTests(unittest.TestCase):
+    def test_loopback_server_bind_skips_reverse_dns(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp, \
+             patch("socket.getfqdn", side_effect=AssertionError("reverse DNS must not run")):
+            with make_server(config_for(Path(tmp)), 0) as server:
+                self.assertEqual(server.server_name, "127.0.0.1")
+                self.assertGreater(server.server_port, 0)
+
     def test_api_and_client_panels_validate_evidence_without_exposing_secrets(self) -> None:
         from base64 import b64encode
         from dataclasses import replace
