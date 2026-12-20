@@ -38,8 +38,17 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          export HOMEBREW_NO_AUTO_UPDATE=1
-          if ! command -v jadx >/dev/null 2>&1; then brew install jadx; fi
+          curl --fail --location --retry 3 \
+            --output "$RUNNER_TEMP/jadx-1.5.7.zip" \
+            https://github.com/skylot/jadx/releases/download/v1.5.7/jadx-1.5.7.zip
+          printf '%s  %s\n' \
+            1755e4242ade71a077438723689f404079592ec7764a3a0572f98fef94ebcbf3 \
+            "$RUNNER_TEMP/jadx-1.5.7.zip" | shasum -a 256 -c -
+          mkdir -p "$RUNNER_TEMP/jadx"
+          unzip -q "$RUNNER_TEMP/jadx-1.5.7.zip" -d "$RUNNER_TEMP/jadx"
+          chmod +x "$RUNNER_TEMP/jadx/bin/jadx"
+          export PATH="$RUNNER_TEMP/jadx/bin:$PATH"
+          echo "$RUNNER_TEMP/jadx/bin" >> "$GITHUB_PATH"
           python -m pip install --disable-pip-version-check uv==0.12.3
           jadx --version
           java -version
