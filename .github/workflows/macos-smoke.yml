@@ -172,3 +172,15 @@ jobs:
         run: python -B -m unittest discover -s tests -q
       - name: Run fixture demonstration
         run: python -B -m harness demo --offline
+      - name: Run synthetic Android lab on Intel Mac emulator
+        if: ${{ inputs.macos_runner == 'macos-15-intel' }}
+        uses: ReactiveCircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2.38.0
+        with:
+          api-level: 31
+          target: default
+          arch: x86_64
+          avd-name: harness-lab-ci
+          emulator-boot-timeout: 600
+          script: |
+            python -B integrations/codex/macos-lab-ci.py
+            python -B integrations/codex/dynamic-smoke.py --scope "$RUNNER_TEMP/codex-dynamic-scope.json"
