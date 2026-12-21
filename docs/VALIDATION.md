@@ -1,5 +1,15 @@
 # Validation record
 
+## Current checkpoint (22 December 2026)
+
+At commit `37aee4c`, hosted [Apple Silicon](https://github.com/toenteenteen/mobile-security-harness/actions/runs/50864552406) and [Intel](https://github.com/toenteenteen/mobile-security-harness/actions/runs/50864547950) Mac jobs each built signed synthetic APKs, completed 203 offline tests (one skipped), verified 19-tool scoped MCP read-only inspection, and served the loopback dashboard over HTTP. The Intel job also passed on a hosted macOS 15 emulator: Android API 31 started as `emulator-5554`, the installed signed APK hash remained `cd65d72560962c3d0ba9227968dd1b658b712f57c590793814ac1d57ddb88dd5`, the secure case was `COMPLETED/PASS`, insecure case `COMPLETED/FAIL`, and blocked case `BLOCKED/INCONCLUSIVE`. The managed report had two of three verified outcomes and the expected `NOT_READY` gate. The same job's direct scoped MCP stdio smoke launched the declared lab Activity, returned `COMPLETED` with `security_verdict: null`, and verified device/APK identity before and after. This verifies the hosted Intel Mac dynamic path, not the user's Mac, Apple Silicon emulator, or a Codex agent's choice to call an active tool.
+
+On a dedicated Windows synthetic emulator, `integrations/codex/dynamic-smoke.py` called the scoped MCP `component_action` tool for the declared lab Activity. The selected signed APK and installed base APK matched before and after; Android reported the expected Activity, the lab package remained foreground, and the action returned `COMPLETED` with `security_verdict: null`. This validates direct MCP action transport, not a model agent's willingness to call an active tool or a security finding. The dedicated emulator was stopped after the check.
+
+The separate DVBA benchmark used a signed intentionally vulnerable Android APK and isolated local backend. It observed one compiled-manifest policy FAIL (`allowBackup=true`), backend response assertions PASS 3 / FAIL 1 for a forged lab JWT, and one app-PID JWT log match after the UI reached `DASHBOARD`. The private BOT workbook accounts for 500 checklist rows but most were not executed; these observations do not constitute full client/server or BOT coverage.
+
+The dated sections below describe prior checkpoints and may show smaller tool and test counts.
+
 Historical validation dates: 2026-12-05 and 2026-12-06, Asia/Bangkok; later updates are dated in their headings. Commands below ran in `F:\Agents\mobile-security-harness` unless stated otherwise.
 
 ## Later upstream lab check (19 December 2026)

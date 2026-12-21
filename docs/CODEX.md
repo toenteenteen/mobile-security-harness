@@ -2,7 +2,7 @@
 
 Codex can read a scope-bound signed Android APK through the harness MCP server. The harness CLI runs registered client tests, API response assertions, and the local dashboard. Keep assessment APKs, scope JSON, traffic flows, credentials, and evidence outside this Git checkout. Scanner imports and observations remain candidates with `security_verdict: null` until a separate evidence review supports a finding.
 
-The setup below is for **Android**. A successful connection does not mean that the entire app, backend, BOT checklist, or MASVS is assessed. The local Mac emulator path has not yet been observed; the synthetic APK build and pinned MSRF scan passed on hosted Apple Silicon and Intel Macs. On a Windows DVBA lab, a separate `codex exec` session completed read-only `capabilities`, `scope_validate`, `artifact_inventory`, and `audit_inventory` MCP calls. That agent declined active `component_action` and `msrf_scan` calls before invoking the tools. Use the documented CLI path for registered lab execution and do not count declined MCP actions as completed tests.
+The setup below is for **Android**. A successful connection does not mean that the entire app, backend, BOT checklist, or MASVS is assessed. A [hosted Intel Mac emulator run](https://github.com/toenteenteen/mobile-security-harness/actions/runs/50864547950) passed the synthetic client suite and a direct MCP Activity action; the [Apple Silicon run](https://github.com/toenteenteen/mobile-security-harness/actions/runs/50864552406) passed its build and offline checks. The user's Mac has not been tested. On a Windows DVBA lab, a separate `codex exec` session completed read-only `capabilities`, `scope_validate`, `artifact_inventory`, and `audit_inventory` MCP calls. That agent declined active `component_action` and `msrf_scan` calls before invoking the tools. Use the documented CLI path for registered lab execution and do not count declined MCP actions as completed tests.
 
 ## First run: synthetic vulnerable lab
 
@@ -37,11 +37,12 @@ To run the synthetic security cases after that connection check, use the harness
 
 ```bash
 LAB_SCOPE="$HOME/Library/Application Support/mobile-security-harness/codex-lab/scope.json"
+./.venv/bin/python -B integrations/codex/dynamic-smoke.py --scope "$LAB_SCOPE"
 ./.venv/bin/python -B -m harness run --config "$LAB_SCOPE" --suite client_side
 ./.venv/bin/python -B -m harness dashboard --config "$LAB_SCOPE" --port 8765
 ```
 
-Open <http://127.0.0.1:8765/> on the Mac. Stop the dashboard with Ctrl+C. The lab intentionally has an insecure case and a blocked case, so `harness run` can exit 2 with a **NOT READY** report gate even when the tool executes correctly. Read its run ID, JSON/HTML report, and evidence status. The dashboard serves metadata, not raw restricted logs.
+The direct MCP smoke launches one declared lab Activity and checks the installed APK before and after. It reports an action observation with `security_verdict: null`. This exercises MCP action transport directly; it does not say whether a model client will choose to call an active tool. Open <http://127.0.0.1:8765/> on the Mac. Stop the dashboard with Ctrl+C. The lab intentionally has an insecure case and a blocked case, so `harness run` can exit 2 with a **NOT READY** report gate even when the tool executes correctly. Read its run ID, JSON/HTML report, and evidence status. The dashboard serves metadata, not raw restricted logs.
 
 If the named emulator is still available and its installed APK remains byte-verified, you can restart the dashboard with `--allow-actions` to show buttons for declared exported Activities and exact-scope deep links:
 

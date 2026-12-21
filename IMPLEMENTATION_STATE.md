@@ -1,6 +1,14 @@
 # Implementation checkpoint
 
-Started: 2026-12-05; last updated: 2026-12-06 (Asia/Bangkok). This project was created because the referenced prior MVP source/ZIP was not supplied locally. Preserve existing lab source and data; inspect the latest Git diff and validation before continuing.
+Started: 2026-12-05; last updated: 2026-12-22 (Asia/Bangkok). This project was created because the referenced prior MVP source/ZIP was not supplied locally. Preserve existing lab source and data; inspect the latest Git diff and validation before continuing.
+
+## Current acceptance checkpoint (22 December 2026)
+
+- The MCP registry has 19 tools. A Codex client completed read-only scope and APK inventory calls against the signed DVBA lab APK. A separate direct MCP stdio smoke launched a declared Activity on a dedicated synthetic Android emulator, with installed APK bytes verified before and after. The Codex agent itself declined the earlier active tool requests before calling them; the direct smoke does not change that result.
+- Hosted [Apple Silicon](https://github.com/toenteenteen/mobile-security-harness/actions/runs/50864552406) and [Intel](https://github.com/toenteenteen/mobile-security-harness/actions/runs/50864547950) Mac runs at commit `37aee4c` passed 203 offline tests (one skipped), signed APK builds, scoped MCP inspection, and loopback dashboard HTTP. The Intel job also passed the synthetic Android emulator client suite and direct MCP Activity action. Hosted Apple Silicon emulator execution and a run on the user's Mac remain unverified.
+- The DVBA local lab reproduced one narrow static flag failure, one backend assertion mismatch involving a forged lab JWT, and one JWT log observation after login. Those results do not establish a complete client/server assessment or BOT compliance. The private BOT workbook accounts for 500 checklist rows: 6 previously verified issues, 27 partial, 212 not tested, and 255 out of scope; these counts do not mean 500 tests were run.
+
+The sections below retain historical checkpoints and test counts from their stated dates; use this section and [validation](docs/VALIDATION.md) for current acceptance status.
 
 Current external-tool checkpoint: `tools` CLI now exposes scope-bound MobSF
 static scan, synthetic Appium UI observation, and synthetic Frida log
