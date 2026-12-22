@@ -3,9 +3,10 @@
 This is an Android lab harness packaged as a Python CLI for macOS. It is not
 an iOS tester. The manual GitHub Actions workflow passed on hosted macOS 15
 Apple Silicon and Intel, including installed-wheel synthetic APK builds and
-offline tests. The commands below are the local Mac setup path. Existing live
-lab PASS/FAIL evidence came from a Windows host controlling an Android emulator;
-no local Mac emulator run has been observed yet.
+203 offline tests (one skipped). The hosted [Intel emulator run](https://github.com/toenteenteen/mobile-security-harness/actions/runs/50864547950)
+also produced the expected synthetic PASS/FAIL/INCONCLUSIVE outcomes and a
+direct scoped MCP Activity observation. The commands below are the local Mac
+setup path; a run on the user's Mac has not been observed yet.
 
 ## Prerequisites
 
@@ -72,9 +73,8 @@ non-ready** because the demo includes an insecure case and a blocked case.
 
 ## Run on your own Android emulator
 
-Create and unlock a dedicated Android Virtual Device in Android Studio. An
-Android 14 / API 34 image is closest to the emulator used for the recorded
-lab validation. Use
+Create and unlock a dedicated Android Virtual Device in Android Studio. The
+hosted Intel dynamic validation used an Android 12 / API 31 image. Use
 `adb devices -l` to identify its **actual** serial and set that one serial
 explicitly. Keep evidence outside the Git checkout:
 
@@ -159,11 +159,13 @@ page, choose **macOS
 smoke and synthetic APK build**, select `macos-15` for Apple Silicon or
 `macos-15-intel` for Intel, then run it. It installs the Python package,
 checks the CLI, builds and inspects the three synthetic signed APKs **from
-the installed wheel outside the checkout**, runs
-offline unit tests, and runs the fixture demo. It does not start an emulator,
-upload APKs/keys/evidence, scan a real app, or produce a target security
-verdict. A successful run verifies the selected hosted Mac architecture,
-not every local Mac/Android device configuration.
+the installed wheel outside the checkout**, runs offline unit tests, and runs
+the fixture demo. The Intel option also starts a dedicated API 31 emulator to
+verify the synthetic client suite and one direct scoped MCP action. The Apple
+Silicon option runs build and offline checks without an emulator. Neither
+option scans a real app or produces a target security verdict. A successful
+run verifies the selected hosted Mac architecture and workflow, not every
+local Mac/Android device configuration.
 
 GitHub documents the [runner labels](https://docs.github.com/en/actions/how-tos/write-workflows/choose-where-workflows-run/choose-the-runner-for-a-job)
 and [manual workflow inputs](https://docs.github.com/en/actions/how-tos/write-workflows/choose-when-workflows-run/trigger-a-workflow).
@@ -175,15 +177,19 @@ usage before manually starting the job.
 
 ## Current limits
 
-The Windows-hosted Android emulator run and the earlier 137-test suites (one skipped)
+The current hosted [Apple Silicon](https://github.com/toenteenteen/mobile-security-harness/actions/runs/50864552406)
+and [Intel](https://github.com/toenteenteen/mobile-security-harness/actions/runs/50864547950)
+runs completed 203 offline tests (one skipped) at commit `37aee4c`; the Intel
+run also completed the synthetic Android emulator path. The Windows-hosted
+Android emulator run and the earlier 137-test suites (one skipped)
 on Windows and hosted [Apple Silicon](https://github.com/toenteenteen/mobile-security-harness/actions/runs/47616590651)
 and [Intel](https://github.com/toenteenteen/mobile-security-harness/actions/runs/47616592607)
 are documented in [validation](VALIDATION.md). The expanded 159-test suite
 (one skipped) passed locally on Windows and on hosted
 [Apple Silicon](https://github.com/toenteenteen/mobile-security-harness/actions/runs/47628694185)
 and [Intel](https://github.com/toenteenteen/mobile-security-harness/actions/runs/47628696140)
-at commit `75f91a6`. There has been no local Mac
-emulator execution yet.
+at commit `75f91a6`. The user's Mac and hosted Apple Silicon emulator have not
+been exercised.
 Appium's optional UI transport was tested on Windows only. The Frida live
 hook was blocked on the Windows-hosted emulator and remains unvalidated on
 Mac. The synthetic lab is not a FULL/NO_PROTECTION target assessment, and

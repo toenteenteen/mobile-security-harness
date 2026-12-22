@@ -94,6 +94,25 @@ def _verified_inventory(inventory: dict, digest: str, serial: str) -> None:
         raise RuntimeError("Signed lab APK, selected emulator, or declared activity is not verified")
 
 
+def _verified_action(action: dict, digest: str, serial: str) -> None:
+    """Reject a completed receipt for any action other than this exact lab Activity."""
+    expected_target_hash = hashlib.sha256(LAB_ACTIVITY.encode("utf-8")).hexdigest()
+    if (action.get("source_kind") != "LIVE_DEVICE_ACTION"
+            or action.get("kind") != "activity"
+            or action.get("target_display") != LAB_ACTIVITY
+            or action.get("target_sha256") != expected_target_hash
+            or action.get("execution_state") != "COMPLETED"
+            or action.get("postcondition_kind") != "PACKAGE_FOREGROUND_AND_ACTIVITY_RESOLUTION"
+            or action.get("postcondition_observed") is not True
+            or action.get("foreground_after") != "IN_SCOPE"
+            or action.get("intent_resolution") != "MATCHED"
+            or action.get("package_id") != LAB_PACKAGE
+            or action.get("device_serial") != serial
+            or action.get("artifact_sha256") != digest
+            or action.get("security_verdict", "missing") is not None):
+        raise RuntimeError("Declared lab activity action did not meet the bounded postcondition")
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--scope", required=True, type=Path,
@@ -132,17 +151,7 @@ def main() -> int:
         ("audit_inventory", {}),
     ])
     action = after["component_action"]
-    if (action.get("source_kind") != "LIVE_DEVICE_ACTION"
-            or action.get("kind") != "activity"
-            or action.get("execution_state") != "COMPLETED"
-            or action.get("postcondition_observed") is not True
-            or action.get("foreground_after") != "IN_SCOPE"
-            or action.get("intent_resolution") != "MATCHED"
-            or action.get("package_id") != LAB_PACKAGE
-            or action.get("device_serial") != config.device_serial
-            or action.get("artifact_sha256") != digest
-            or action.get("security_verdict", "missing") is not None):
-        raise RuntimeError("Declared lab activity action did not meet the bounded postcondition")
+    _verified_action(action, digest, config.device_serial)
     _verified_inventory(after["audit_inventory"], digest, config.device_serial)
     if hashlib.sha256(scope_path.read_bytes()).digest() != hashlib.sha256(scope_bytes).digest():
         raise RuntimeError("Scope changed during the MCP dynamic smoke")

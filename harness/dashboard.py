@@ -277,7 +277,9 @@ _BLOCKER_LABELS = {
 }
 
 
-def _gate_panel(report: dict | None, *, run_id: str | None = None) -> str:
+def _gate_panel(report: dict | None, *, run_id: str | None = None,
+                plan: AssessmentPlan | None = None,
+                viewer_config: ScopeConfig | None = None) -> str:
     if report is None:
         return (
             "<section class='panel gate' aria-labelledby='gate-title'><div class='panel-head'>"
@@ -302,6 +304,24 @@ def _gate_panel(report: dict | None, *, run_id: str | None = None) -> str:
         f"<code>{_h(report['coverage']['plan']['plan_id'])}</code></p>"
         if run_id else ""
     )
+    if plan is not None and run_id is not None:
+        packages = sorted({unit.package_id for unit in plan.units})
+        devices = sorted({unit.device_serial for unit in plan.units if unit.device_serial})
+        source += (
+            "<p class='hint'>Recorded package: <code>" + _h(", ".join(packages) or "none")
+            + "</code> · source snapshot: <code>" + _h(plan.source_snapshot_id)
+            + "</code> · device: <code>" + _h(", ".join(devices) or "not specified")
+            + "</code>. Open the run for full APK hashes.</p>"
+        )
+        if viewer_config is not None and (not packages or any(
+            unit.package_id != viewer_config.package_id or
+            unit.device_serial not in {None, viewer_config.device_serial}
+            for unit in plan.units
+        )):
+            source += (
+                "<p class='signal'>This run records a different package or device than the "
+                "selected viewer configuration. Its gate does not describe the selected app.</p>"
+            )
     return (
         f"<section class='panel gate{' ready' if gate['ready'] else ''}' aria-labelledby='gate-title'>"
         f"<div class='panel-head'><h2 id='gate-title'>{heading}</h2><small>Plan limited</small></div>"
@@ -1118,48 +1138,56 @@ def render_device(config: ScopeConfig, *, allow_actions: bool = False,
 def render_index(config: ScopeConfig, *, status: str = "all") -> bytes:
     if status not in {"all", "ready", "failed", "blocked"}:
         raise DashboardError("Invalid status filter")
-    available: list[tuple[str, dict, dict]] = []
+    available: list[tuple[str, dict, dict, AssessmentPlan]] = []
     errors: list[str] = []
     for run_id in list_run_ids(config):
         try:
-            report = load_current_report(config, run_id)
+            report, plan = _load_report_and_plan(config, run_id)
             gate = gate_status(report)
         except (OSError, ValueError, KeyError, TypeError, RunError, sqlite3.Error) as exc:
             errors.append(f"<li><code>{_h(run_id)}</code><span>{_h(type(exc).__name__)} · report unavailable</span></li>")
             continue
-        available.append((run_id, report, gate))
+        available.append((run_id, report, gate, plan))
 
     rows: list[str] = []
-    for run_id, report, gate in available:
+    for run_id, report, gate, plan in available:
         counts = report["coverage"]["counts"]
         if status == "ready" and not gate["ready"]:
             continue
-        if status == "failed" and not counts["failing_outcomes"]:
+        if status == "failed" and not (counts["failing_outcomes"] or
+                                       counts["unresolved_historical_failures"]):
             continue
         if status == "blocked" and not (counts["blocked_units"] or counts["error_units"] or counts["inconclusive_units"]):
             continue
         label = "READY" if gate["ready"] else "NOT READY"
         kind = "pass" if gate["ready"] else "fail"
         validation = ", ".join(report["validation_kinds"]) or "No observation yet"
+        historical_review = (
+            f"<small class='subline'>Historical review {_h(counts['unresolved_historical_failures'])}</small>"
+            if counts["unresolved_historical_failures"] else ""
+        )
         rows.append(
             "<tr>"
             f"<td class='run-cell'><a href='/run/{run_id}'><code>{_h(run_id)}</code></a>"
+            f"<small>Recorded package: {_h(', '.join(sorted({unit.package_id for unit in plan.units})) or 'none')}</small>"
+            f"<small>Source snapshot: {_h(plan.source_snapshot_id)}</small>"
             f"<small>{_h(validation)}</small></td>"
             f"<td>{_pill(label, kind)}</td>"
             f"<td class='number'>{_h(counts['verified_outcomes'])} / {_h(counts['required_execution_units'])}</td>"
             f"<td class='number pass-text'>{_h(counts['passing_outcomes'])}</td>"
-            f"<td class='number fail-text'>{_h(counts['failing_outcomes'])}</td>"
+            f"<td class='number fail-text'>{_h(counts['failing_outcomes'])}{historical_review}</td>"
             f"<td class='number hold-text'>{_h(counts['blocked_units'])} / {_h(counts['error_units'])} / {_h(counts['inconclusive_units'])}"
             f"<small class='subline'>Not run {_h(counts['not_run_units'])}</small></td>"
             "</tr>"
         )
     filter_links = "".join(
-        f"<a href='/?status={name}'{' aria-current=page' if status == name else ''}>{name.title()}</a>"
+        f"<a href='/?status={name}'{' aria-current=page' if status == name else ''}>"
+        f"{'Issues' if name == 'failed' else name.title()}</a>"
         for name in ("all", "ready", "failed", "blocked")
     )
     latest = available[0] if available else None
     if latest:
-        latest_id, latest_report, latest_gate = latest
+        latest_id, latest_report, latest_gate, latest_plan = latest
         latest_counts = latest_report["coverage"]["counts"]
         run_step = f"{_h(latest_counts['verified_outcomes'])} / {_h(latest_counts['required_execution_units'])} outcomes verified"
         gate_step = "Ready" if latest_gate["ready"] else "Not ready"
@@ -1167,6 +1195,7 @@ def render_index(config: ScopeConfig, *, status: str = "all") -> bytes:
     else:
         latest_id = None
         latest_report = None
+        latest_plan = None
         run_step = "No available run"
         gate_step = "Awaiting run"
         gate_step_class = "warn"
@@ -1197,7 +1226,9 @@ def render_index(config: ScopeConfig, *, status: str = "all") -> bytes:
         "<h1>Mobile security runs</h1><p class='lede'>Open a run to follow its frozen plan through "
         "observations, open work, and evidence-backed gate decisions.</p></div>"
         f"<div class='context'>{'SYNTHETIC LAB' if config.build_variant == 'LAB' else 'SCOPED ASSESSMENT'}<br>LOCAL RUN DATA</div></div>"
-        + flow + "<div class='lead-grid'>" + _scope_panel(config) + _gate_panel(latest_report, run_id=latest_id) + "</div>"
+        + flow + "<div class='lead-grid'>" + _scope_panel(config) + _gate_panel(
+            latest_report, run_id=latest_id, plan=latest_plan, viewer_config=config
+        ) + "</div>"
         + "<section class='section' aria-labelledby='runs-title'><div class='section-head'><div>"
         "<h2 id='runs-title'>Recent activity</h2>"
         f"<p>Showing {_h(len(rows))} of {_h(len(available))} available runs. "

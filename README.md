@@ -20,10 +20,12 @@ Use the [macOS setup and run guide](docs/MACOS.md) from a source checkout. It
 covers Python 3.11+, JDK 17, Android SDK Platform 36/Build-Tools 36.0.0,
 offline tests, synthetic APK builds, and a selected Android emulator. A
 manual-only [GitHub Actions macOS check](.github/workflows/macos-smoke.yml)
-passed on hosted macOS 15 Apple Silicon and Intel for wheel installation,
-synthetic APK builds/inspection, offline tests, and the fixture demo. See the
-[validation record](docs/VALIDATION.md). No local Mac Android-emulator run has
-been observed yet.
+passed on hosted macOS 15 Apple Silicon and Intel at commit `37aee4c`.
+Both jobs built signed synthetic APKs, checked the scoped MCP connection and
+dashboard, and ran 203 offline tests (one skipped). The Intel job also ran
+the client suite and a direct MCP Activity action on an Android API 31
+emulator. The user's own Mac remains untested. See the
+[validation record](docs/VALIDATION.md).
 
 After completing the guide's setup, build both synthetic labs with the
 installed CLI:
@@ -32,6 +34,12 @@ installed CLI:
 mobile-harness lab-build --sdk-root "$ANDROID_SDK_ROOT" --output-dir lab/artifacts
 mobile-harness platform-build --sdk-root "$ANDROID_SDK_ROOT" --output-dir lab/platform/artifacts
 ```
+
+For a scoped Codex MCP connection, follow [Codex on Mac](docs/CODEX.md).
+Its first run builds and installs only the synthetic APK on the emulator
+serial you select, checks the installed bytes, and registers the local MCP
+server. The lab intentionally produces a failing and an inconclusive case;
+the resulting report gate is `NOT READY` by design.
 
 ## Quick start on Windows
 

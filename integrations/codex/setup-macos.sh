@@ -15,10 +15,11 @@ Options:
   --device-serial  Selected emulator serial for --synthetic-lab
   --install-synthetic  Install only that synthetic APK on the named emulator
   --private-root PATH  Private scope/evidence directory for --synthetic-lab
+  --synthetic-artifact-dir PATH  Synthetic APK/key output (default: lab/artifacts)
   --sdk-root PATH    Android SDK directory (default: ANDROID_SDK_ROOT or ~/Library/Android/sdk)
   --name NAME        Codex MCP server name (default: mobile_harness)
   --static-only      Register while the selected Android device is unavailable
-  --check-only       Validate the setup without changing Codex configuration
+  --check-only       Validate the setup without Codex CLI or configuration changes
   --offline-smoke    Test MCP protocol without an APK, SDK, device, or Codex account
 
 MCP_SERVER_OPTIONS are explicit startup bindings such as
@@ -41,6 +42,7 @@ synthetic_lab=false
 selected_serial=""
 install_synthetic=false
 private_root="${HARNESS_PRIVATE_ROOT:-$HOME/Library/Application Support/mobile-security-harness/codex-lab}"
+synthetic_artifact_dir=""
 static_only=false
 check_only=false
 offline_smoke=false
@@ -48,7 +50,7 @@ server_args=()
 
 while [[ "$#" -gt 0 ]]; do
   case "$1" in
-    --scope|--sdk-root|--name|--device-serial|--private-root)
+    --scope|--sdk-root|--name|--device-serial|--private-root|--synthetic-artifact-dir)
       [[ "$#" -ge 2 ]] || fail "$1 needs a value"
       case "$1" in
         --scope) scope_file="$2" ;;
@@ -56,6 +58,7 @@ while [[ "$#" -gt 0 ]]; do
         --name) server_name="$2" ;;
         --device-serial) selected_serial="$2" ;;
         --private-root) private_root="$2" ;;
+        --synthetic-artifact-dir) synthetic_artifact_dir="$2" ;;
       esac
       shift 2
       ;;
@@ -71,7 +74,7 @@ while [[ "$#" -gt 0 ]]; do
 done
 
 if [[ "$offline_smoke" == true ]]; then
-  [[ -z "$scope_file" && "$synthetic_lab" == false && "$install_synthetic" == false && -z "$selected_serial" && "${#server_args[@]}" -eq 0 ]] || fail "--offline-smoke cannot bind a scope, synthetic device, or extra server arguments"
+  [[ -z "$scope_file" && "$synthetic_lab" == false && "$install_synthetic" == false && -z "$selected_serial" && -z "$synthetic_artifact_dir" && "${#server_args[@]}" -eq 0 ]] || fail "--offline-smoke cannot bind a scope, synthetic device, or extra server arguments"
 fi
 
 base_python="${HARNESS_PYTHON:-}"
@@ -108,10 +111,9 @@ if [[ "$synthetic_lab" == true ]]; then
 else
   [[ -n "$scope_file" ]] || { usage >&2; fail "--scope or --synthetic-lab is required"; }
   [[ "$install_synthetic" == false ]] || fail "--install-synthetic requires --synthetic-lab"
+  [[ -z "$synthetic_artifact_dir" ]] || fail "--synthetic-artifact-dir requires --synthetic-lab"
 fi
 [[ "$server_name" =~ ^[A-Za-z][A-Za-z0-9_-]*$ ]] || fail "server name must start with a letter and contain only letters, digits, _ or -"
-command -v codex >/dev/null 2>&1 || fail "Codex CLI is missing; install and sign in before registration"
-
 sdk_root="$("$venv_python" -c 'from pathlib import Path; import sys; print(Path(sys.argv[1]).expanduser().resolve())' "$sdk_root")"
 [[ -x "$sdk_root/platform-tools/adb" ]] || fail "Android SDK platform-tools/adb is missing under $sdk_root"
 [[ -x "$sdk_root/build-tools/36.0.0/aapt2" ]] || fail "Android SDK Build-Tools 36.0.0/aapt2 is missing"
@@ -141,6 +143,18 @@ export PATH="$sdk_root/platform-tools:$sdk_root/build-tools/36.0.0:$PATH"
 
 if [[ "$synthetic_lab" == true ]]; then
   private_root="$("$venv_python" -c 'from pathlib import Path; import sys; print(Path(sys.argv[1]).expanduser().resolve())' "$private_root")"
+  if [[ -n "$synthetic_artifact_dir" ]]; then
+    synthetic_artifact_dir="$("$venv_python" -c 'from pathlib import Path; import sys; print(Path(sys.argv[1]).expanduser().resolve())' "$synthetic_artifact_dir")"
+    "$venv_python" -B - "$synthetic_artifact_dir" <<'PY' || fail "explicit synthetic artifact directory must be outside every Git checkout"
+from pathlib import Path
+import sys
+root = Path(sys.argv[1]).resolve()
+if any((parent / '.git').exists() for parent in (root, *root.parents)):
+    raise SystemExit('Explicit synthetic artifact directory is inside a Git checkout')
+PY
+  else
+    synthetic_artifact_dir="$repo_dir/lab/artifacts"
+  fi
   scope_file="$private_root/scope.json"
   "$venv_python" -B - "$private_root" <<'PY' || fail "private scope directory must be outside every Git checkout"
 from pathlib import Path
@@ -149,8 +163,8 @@ root = Path(sys.argv[1]).resolve()
 if any((parent / '.git').exists() for parent in (root, *root.parents)):
     raise SystemExit('Private scope directory is inside a Git checkout')
 PY
-  "$venv_python" -B -m harness lab-build --sdk-root "$sdk_root" --output-dir "$repo_dir/lab/artifacts" >/dev/null || fail "synthetic APK build failed"
-  lab_apk="$repo_dir/lab/artifacts/harness-lab.apk"
+  "$venv_python" -B -m harness lab-build --sdk-root "$sdk_root" --output-dir "$synthetic_artifact_dir" >/dev/null || fail "synthetic APK build failed"
+  lab_apk="$synthetic_artifact_dir/harness-lab.apk"
   [[ -f "$lab_apk" ]] || fail "synthetic APK build returned without an APK"
   umask 077
   mkdir -p "$private_root"
@@ -235,6 +249,8 @@ if [[ "$check_only" == true ]]; then
   printf 'Codex registration skipped (--check-only).\n'
   exit 0
 fi
+
+command -v codex >/dev/null 2>&1 || fail "Codex CLI is missing; install and sign in before registration"
 
 if codex mcp get "$server_name" >/dev/null 2>&1; then
   fail "MCP server '$server_name' already exists; review it with 'codex mcp get $server_name' before replacing"

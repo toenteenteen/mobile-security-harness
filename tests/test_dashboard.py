@@ -330,6 +330,37 @@ class DashboardTests(unittest.TestCase):
             index_html = render_index(config).decode("utf-8")
             self.assertIn("Viewer configuration", index_html)
             self.assertIn("Latest available run gate", index_html)
+            self.assertIn("Recorded package: com.example.harnessplatform", index_html)
+            self.assertIn("Source snapshot: LOCAL-ORDINARY-UID-PROVIDER-LAB-v1", index_html)
+            self.assertIn("Its gate does not describe the selected app", index_html)
+
+    def test_issues_filter_retains_unverified_historical_failure(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            config = config_for(Path(tmp))
+            run_id, attempt_id = str(uuid4()), str(uuid4())
+            one_plan(config, run_id)
+            context = EvidenceContext(
+                run_id, attempt_id, "ORG-LAB-LOG-001", "secure", "a" * 64,
+                config.package_id, config.device_serial, "secure_log_control", "after_action",
+                capture_started=True, capture_complete=True, workflow_complete=True,
+                identity_verified=True,
+            )
+            store = EvidenceStore(config.evidence_root)
+            marker = "SYNTHETIC_SECRET=LAB_ONLY_42"
+            record = store.capture_text(context, f"I HarnessLab: attempt_id={attempt_id} {marker}\n")
+            evaluation = evaluate_log_absence(store, record.evidence_id, context, marker)
+            AttemptStore(config.evidence_root.parent / "attempts.sqlite").record(context, evaluation)
+            original = store.load(record.derivative_of)
+            (store.root / original.relative_path).write_text("changed bytes", encoding="utf-8")
+
+            report = load_current_report(config, run_id)
+            self.assertEqual(report["coverage"]["counts"]["failing_outcomes"], 0)
+            self.assertEqual(report["coverage"]["counts"]["unresolved_historical_failures"], 1)
+            issues = render_index(config, status="failed").decode("utf-8")
+            self.assertIn(f"/run/{run_id}", issues)
+            self.assertIn("Historical review 1", issues)
+            self.assertIn("?status=failed", issues)
+            self.assertIn("Issues</a>", issues)
 
     def test_run_id_path_and_imported_html_are_confined(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

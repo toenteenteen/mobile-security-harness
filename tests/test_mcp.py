@@ -43,6 +43,23 @@ class MCPTests(unittest.TestCase):
         denied = server.handle(request(3, "tools/call", {"name": "shell", "arguments": {"cmd": "whoami"}}))
         self.assertTrue(denied["result"]["isError"])
 
+    def test_malformed_list_cursor_returns_protocol_error_and_server_continues(self):
+        messages = [
+            request(1, "initialize", {"protocolVersion": "2025-11-25"}),
+            {"jsonrpc": "2.0", "method": "notifications/initialized"},
+            request(2, "tools/list", {"cursor": []}),
+            request(3, "tools/list"),
+        ]
+        output = BytesIO()
+        serve_stdio(stdin=BytesIO(b"".join(json.dumps(item).encode() + b"\n" for item in messages)),
+                    stdout=output)
+        replies = [json.loads(line) for line in output.getvalue().splitlines()]
+        self.assertEqual(len(replies), 3)
+        self.assertEqual(replies[1]["id"], 2)
+        self.assertEqual(replies[1]["error"]["code"], -32602)
+        self.assertEqual(replies[2]["id"], 3)
+        self.assertEqual(len(replies[2]["result"]["tools"]), 19)
+
     def test_stdio_json_lines_are_protocol_only(self):
         messages = [
             request(1, "server/discover"),

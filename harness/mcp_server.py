@@ -73,7 +73,10 @@ class MCPServer:
             return _result(request_id, {})
         if method == "tools/list":
             params = message.get("params", {})
-            if not isinstance(params, dict) or params.get("cursor") not in {None, ""}:
+            if not isinstance(params, dict):
+                return _error(request_id, -32602, "tools/list cursor is unsupported")
+            cursor = params.get("cursor")
+            if cursor is not None and cursor != "":
                 return _error(request_id, -32602, "tools/list cursor is unsupported")
             return _result(request_id, {"tools": self.tools.list_tools()})
         if method == "tools/call":
