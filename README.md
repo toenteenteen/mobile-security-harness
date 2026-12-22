@@ -20,11 +20,11 @@ Use the [macOS setup and run guide](docs/MACOS.md) from a source checkout. It
 covers Python 3.11+, JDK 17, Android SDK Platform 36/Build-Tools 36.0.0,
 offline tests, synthetic APK builds, and a selected Android emulator. A
 manual-only [GitHub Actions macOS check](.github/workflows/macos-smoke.yml)
-passed on hosted macOS 15 Apple Silicon and Intel at commit `37aee4c`.
+passed on hosted macOS 15 Apple Silicon and Intel at commit `1ccef35`.
 Both jobs built signed synthetic APKs, checked the scoped MCP connection and
-dashboard, and ran 203 offline tests (one skipped). The Intel job also ran
-the client suite and a direct MCP Activity action on an Android API 31
-emulator. The user's own Mac remains untested. See the
+dashboard, and ran 208 offline tests (one skipped). The Intel job also ran
+synthetic setup preflight, the client suite, and a direct MCP Activity action
+on an Android API 31 emulator. The user's own Mac remains untested. See the
 [validation record](docs/VALIDATION.md).
 
 After completing the guide's setup, build both synthetic labs with the

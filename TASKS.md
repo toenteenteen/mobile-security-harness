@@ -1,6 +1,6 @@
 # Remaining implementation tasks
 
-Current status (22 December 2026): hosted Mac build/MCP/dashboard and 203 offline tests (one skipped) passed on both architectures at commit `37aee4c`. Direct MCP action transport passed on dedicated Windows and hosted Intel Mac synthetic emulators; the Intel Mac client suite also produced its expected secure PASS, insecure FAIL, and blocked INCONCLUSIVE outcomes. The user's Mac, Apple Silicon emulator, and active Codex-agent tool calls remain unverified. See [validation](docs/VALIDATION.md).
+Current status (22 December 2026): hosted Mac build/MCP/dashboard and 208 offline tests (one skipped) passed on both architectures at commit `1ccef35`. The Intel job passed full synthetic setup preflight without Codex login, direct MCP action transport with exact Activity verification, and the expected client PASS, FAIL, and INCONCLUSIVE outcomes. The user's Mac, Apple Silicon emulator, and active Codex-agent tool calls remain unverified. See [validation](docs/VALIDATION.md).
 
 - [x] Create source-controlled synthetic Android lab app and build it with local SDK tools.
 - [x] Implement scoped APK identity, explicit ADB serial/lease, UI hierarchy replay, attempt-scoped log evaluation, managed evidence, coverage and reports.

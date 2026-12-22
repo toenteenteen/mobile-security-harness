@@ -3,9 +3,10 @@
 This is an Android lab harness packaged as a Python CLI for macOS. It is not
 an iOS tester. The manual GitHub Actions workflow passed on hosted macOS 15
 Apple Silicon and Intel, including installed-wheel synthetic APK builds and
-203 offline tests (one skipped). The hosted [Intel emulator run](https://github.com/toenteenteen/mobile-security-harness/actions/runs/50864547950)
-also produced the expected synthetic PASS/FAIL/INCONCLUSIVE outcomes and a
-direct scoped MCP Activity observation. The commands below are the local Mac
+208 offline tests (one skipped). The hosted [Intel emulator run](https://github.com/toenteenteen/mobile-security-harness/actions/runs/51083869974)
+also passed synthetic setup preflight, produced the expected
+PASS/FAIL/INCONCLUSIVE outcomes, and verified one direct scoped MCP Activity
+observation. The commands below are the local Mac
 setup path; a run on the user's Mac has not been observed yet.
 
 ## Prerequisites
@@ -177,10 +178,11 @@ usage before manually starting the job.
 
 ## Current limits
 
-The current hosted [Apple Silicon](https://github.com/toenteenteen/mobile-security-harness/actions/runs/50864552406)
-and [Intel](https://github.com/toenteenteen/mobile-security-harness/actions/runs/50864547950)
-runs completed 203 offline tests (one skipped) at commit `37aee4c`; the Intel
-run also completed the synthetic Android emulator path. The Windows-hosted
+The current hosted [Apple Silicon](https://github.com/toenteenteen/mobile-security-harness/actions/runs/51083875880)
+and [Intel](https://github.com/toenteenteen/mobile-security-harness/actions/runs/51083869974)
+runs completed 208 offline tests (one skipped) at commit `1ccef35`; the Intel
+run also completed the synthetic setup preflight and Android emulator path.
+The Windows-hosted
 Android emulator run and the earlier 137-test suites (one skipped)
 on Windows and hosted [Apple Silicon](https://github.com/toenteenteen/mobile-security-harness/actions/runs/47616590651)
 and [Intel](https://github.com/toenteenteen/mobile-security-harness/actions/runs/47616592607)
