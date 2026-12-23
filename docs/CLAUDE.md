@@ -1,8 +1,9 @@
 # Connect Claude to the local harness
 
-For an end-to-end setup on a new Mac, paste the
-[installation prompt](CLAUDE_INSTALL_PROMPT.md) into Claude Code. This page
-remains the detailed MCP configuration reference.
+For Z.ai as the model provider, follow the [Mac Z.ai + Claude Code guide](ZAI_CLAUDE_CODE.md)
+to prepare the lab before entering a key. The broader
+[installation prompt](CLAUDE_INSTALL_PROMPT.md) covers optional external tools.
+This page remains the detailed MCP configuration reference.
 
 The harness runs a local MCP server over stdio. Claude Code and Claude Desktop
 can start that process on the same Mac. The server is bound to one assessment
@@ -16,13 +17,38 @@ emulator, and record its serial with `adb devices -l`. The examples below assume
 the repository is at `/Users/YOU/mobile-security-harness`. Replace `YOU`, the
 emulator serial, and any different checkout path with your actual values.
 
-## Claude Code on macOS
+## Recommended Claude Code registration on macOS
 
-Run this from the repository root in Terminal. The local MCP scope keeps the
-registration in your own Claude configuration for this project, rather than
-committing a machine-specific `.mcp.json` file. `PYTHONPATH` makes the source
-checkout and its pinned catalog available to the server even when Claude
-starts it with a different working directory.
+Run the scoped setup from this checkout after installing the Mac prerequisites
+and selecting one dedicated, unlocked Android emulator. The command prepares
+a signed synthetic APK, keeps scope/evidence/signing artifacts outside Git,
+checks the installed bytes, and registers a **local** MCP server. It pins the
+scope and APK SHA-256 at every MCP startup. No model provider key is needed
+for this step.
+
+```bash
+bash integrations/claude/setup-macos.sh --offline-smoke
+adb devices -l
+bash integrations/claude/setup-macos.sh \
+  --synthetic-lab --device-serial emulator-5554 --install-synthetic
+claude mcp get mobile-harness
+claude mcp list
+```
+
+Replace the serial with the exact selected emulator from `adb devices -l`.
+Use `--scope /absolute/private/scope.json` instead of `--synthetic-lab` to
+register an existing approved signed APK scope. `--check-only` validates
+without changing Claude configuration. In synthetic mode,
+`--install-synthetic` still installs the lab APK. See [Z.ai setup](ZAI_CLAUDE_CODE.md)
+for provider routing and credential handling.
+
+## Manual Claude Code registration on macOS
+
+The following direct command is an advanced reference for an already prepared
+scope. It uses the sample config and does not pin the scope/APK bytes at each
+MCP startup. Use the recommended setup above for the default lab path. The
+local MCP scope keeps registration in your own Claude configuration for this
+project rather than committing a machine-specific `.mcp.json` file.
 
 ```bash
 cd /Users/YOU/mobile-security-harness
@@ -50,7 +76,9 @@ By default, the MobSF MCP action is disabled because it uploads APK bytes.
 To enable it for an authorized lab APK, first start Claude Code from a Terminal
 where `MOBSF_API_KEY` is already exported by your secret manager. Keep the key
 out of Claude prompts and `--env` flags, which would write the value into
-Claude's configuration. Replace the registration with a private local MobSF
+Claude's configuration. This manual option depends on inherited environment
+and is not enabled by the Z.ai launcher, which restricts MCP child environment.
+Replace the registration with a private local MobSF
 origin and an explicit startup opt-in:
 
 ```bash
@@ -75,18 +103,22 @@ is a scanner import with a null security verdict. Claude Code's separate shell
 tools can access its own environment, so use a dedicated lab key and keep
 MobSF disabled when that exposure is unacceptable. If Appium uses another
 loopback port, append `--appium-url http://127.0.0.1:PORT` to the server
-command; the default is `http://127.0.0.1:4723`.
+command; the default is `http://127.0.0.1:4723`. The recommended pinned
+Claude Code setup also accepts `--appium-url` directly.
 
 ## Enable the pinned MSRF and Mobix engines
 
 Install the reviewed upstream commits with `bash integrations/upstream/install-macos.sh`
-and read the [upstream base guide](UPSTREAM_BASE.md). To let Claude run the
-selected signed APK through MSRF, add `--msrf-executable` with the absolute
-path printed by the helper to the harness MCP server command at registration.
-To import an approved saved mitmproxy flow through Mobix, also bind
+and read the [upstream base guide](UPSTREAM_BASE.md). The recommended pinned
+Claude Code setup accepts `--msrf-executable` with the absolute path printed
+by that helper. To import an approved saved mitmproxy flow, pass
 `--mobix-root`, `--mobix-flow`, `--mobix-input-root`, and optionally
-`--mobix-python` at startup. The Mobix flow and input root must be private
-paths outside Git, and the scope must list exact allowed hosts.
+`--mobix-python` to `integrations/claude/setup-macos.sh`. The flow and input
+root must be private paths outside Git, and the scope must list exact allowed
+hosts. The setup also accepts a credential-free private `--api-plan`; it pins
+the plan SHA-256 and rejects environment secret references. Use the local CLI
+for authenticated API checks. See the [Z.ai Mac guide](ZAI_CLAUDE_CODE.md)
+for the registration flow and credential boundary.
 
 The resulting `msrf_scan` and `mobix_import` tools accept no artifact, flow,
 host, or executable argument from Claude. MSRF scans only the selected signed

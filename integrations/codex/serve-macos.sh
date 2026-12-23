@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Start the scope-bound MCP server from any Codex working directory.
+# Start the scope-bound MCP server from any local client working directory.
 # Keep stdout reserved for MCP JSON-RPC messages.
 set -eo pipefail
 
@@ -56,7 +56,7 @@ fi
 
 observed_scope_sha="$("$python_bin" -B -c 'import hashlib,sys; from pathlib import Path; print(hashlib.sha256(Path(sys.argv[1]).read_bytes()).hexdigest())' "$scope_file")"
 if [[ "$observed_scope_sha" != "$expected_scope_sha" ]]; then
-  printf 'Scope file changed after registration; review it and rerun Codex setup.\n' >&2
+  printf 'Scope file changed after registration; review it and rerun local MCP setup.\n' >&2
   exit 2
 fi
 
@@ -66,7 +66,7 @@ if ! scope_report="$("$python_bin" -B -m harness scope validate --config "$scope
 fi
 observed_apk_sha="$(printf '%s' "$scope_report" | "$python_bin" -c 'import json,sys; print(json.load(sys.stdin)["observed_artifact"]["sha256"])')"
 if [[ "$observed_apk_sha" != "$expected_apk_sha" ]]; then
-  printf 'Selected APK changed after registration; review it and rerun Codex setup.\n' >&2
+  printf 'Selected APK changed after registration; review it and rerun local MCP setup.\n' >&2
   exit 2
 fi
 

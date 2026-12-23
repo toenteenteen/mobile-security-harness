@@ -41,6 +41,10 @@ serial you select, checks the installed bytes, and registers the local MCP
 server. The lab intentionally produces a failing and an inconclusive case;
 the resulting report gate is `NOT READY` by design.
 
+To run Claude Code with Z.ai as its model provider and this harness as a
+local MCP server, follow [Z.ai + Claude Code on Mac](docs/ZAI_CLAUDE_CODE.md).
+The provider key is entered locally after the synthetic scope is prepared.
+
 ## Quick start on Windows
 
 Run from this repository root. The lab build needs JDK 17 and Android SDK platform/build-tools 36.0.0. The core Python package has no third-party runtime dependencies; the build-only `setuptools==80.9.0` pin is in `requirements-build.lock` and `pyproject.toml`.
@@ -127,7 +131,7 @@ Exit codes: `0` means the command succeeded (and a report gate, if applicable, p
 
 - [Architecture](docs/ARCHITECTURE.md), [security model](docs/SECURITY_MODEL.md), and [coverage rules](docs/COVERAGE.md)
 - [macOS setup and manual CI check](docs/MACOS.md)
-- [Codex on Mac](docs/CODEX.md), [pinned MSRF/Mobix bases](docs/UPSTREAM_BASE.md), [external tools](docs/TOOLS.md), [Claude MCP connection](docs/CLAUDE.md), [copy-paste Claude Code installation prompt](docs/CLAUDE_INSTALL_PROMPT.md), and [tool-fit assessment](docs/TOOL_EVALUATION.md)
+- [Codex on Mac](docs/CODEX.md), [Z.ai + Claude Code on Mac](docs/ZAI_CLAUDE_CODE.md), [pinned MSRF/Mobix bases](docs/UPSTREAM_BASE.md), [external tools](docs/TOOLS.md), [Claude MCP connection](docs/CLAUDE.md), [copy-paste Claude Code installation prompt](docs/CLAUDE_INSTALL_PROMPT.md), and [tool-fit assessment](docs/TOOL_EVALUATION.md)
 - [Target UAT onboarding inputs](docs/UAT_ONBOARDING.md)
 - [Validation evidence](docs/VALIDATION.md), [known limitations](docs/KNOWN_LIMITATIONS.md), and [tool compatibility](docs/TOOL_COMPATIBILITY.md)
 - [Local lab operations and retained artifacts](docs/LAB_OPERATIONS.md)
